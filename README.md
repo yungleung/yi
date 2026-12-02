@@ -115,9 +115,9 @@ be installed is below.
 
 ### The Tauri MCP bridge
 
-The dev build registers the
-[MCP Bridge plugin](https://crates.io/crates/tauri-plugin-mcp-bridge) for Tauri, in
-debug builds only (`src-tauri/src/lib.rs`). It listens on **0.0.0.0:9223**, and it
+The dev build registers the maintained
+[MCP Bridge plugin](https://crates.io/crates/tauri-plugin-hushlor-mcp-bridge) for Tauri,
+in debug builds only (`src-tauri/src/lib.rs`). It listens on **0.0.0.0:9223**, and it
 is how `npm run probe` reaches the running app — real clicks, real carets, the raw
 text, screenshots, IPC inspection — instead of driving a browser.
 
@@ -126,7 +126,7 @@ The agent side is the
 `hypothesi`), which speaks to the app through that bridge. Its CLI is `tauri-mcp`
 — `driver-session start --port 9223`, `webview-screenshot`, `webview-interact`,
 `webview-execute-js`, `ipc-monitor` — and the plugin's API docs are at
-[docs.rs/tauri-plugin-mcp-bridge](https://docs.rs/tauri-plugin-mcp-bridge).
+[docs.rs/tauri-plugin-hushlor-mcp-bridge](https://docs.rs/tauri-plugin-hushlor-mcp-bridge).
 
 ```bash
 npm run tauri dev                       # terminal 1: the app, bridge on 9223
