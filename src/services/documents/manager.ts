@@ -25,7 +25,7 @@ import {
   readFrontmatterId,
   readFrontmatterTitle
 } from '../../ui/markdown/document/identity';
-import { eventManager } from '../events';
+import { DOCUMENT_CATALOGUE_CHANGED, eventManager } from '../events';
 import { WORKSPACE_CHANGED } from '../workspace';
 
 const MARKDOWN_EXTENSION = '.md';
@@ -55,6 +55,7 @@ export class DocumentManager {
     titleCache.clear();
     this.catalogue = null;
     this.catalogueWork = null;
+    void eventManager.emit(DOCUMENT_CATALOGUE_CHANGED);
   }
 
   /**

@@ -20,6 +20,17 @@ const file = join(directory, 'graph.mjs');
 writeFileSync(file, output.find((chunk) => chunk.type === 'chunk').code);
 const { buildWorkspaceGraph, currentNoteLinks } = await import(pathToFileURL(file).href);
 
+const currentBundle = await rolldown({
+  input: 'src/services/note_index/current.ts',
+  logLevel: 'silent',
+  platform: 'node'
+});
+const { output: currentOutput } = await currentBundle.generate({ format: 'esm' });
+await currentBundle.close();
+const currentFile = join(directory, 'current.mjs');
+writeFileSync(currentFile, currentOutput.find((chunk) => chunk.type === 'chunk').code);
+const { extractCurrentNoteFacts } = await import(pathToFileURL(currentFile).href);
+
 const notes = [
   { path: '/n/a.md', target: 'a', title: 'A', outgoing: ['b', 'a'] },
   { path: '/n/b.md', target: 'b', title: 'B', outgoing: ['a', 'missing'] },
@@ -107,8 +118,24 @@ check(
   }
 );
 
+const facts = extractCurrentNoteFacts(
+  [
+    'See [[Alpha|shown]] and [[Missing]].',
+    'A citation [@smith2020, p. 4] plus @jones2019.',
+    'Escaped \\[[No]] and `[[Code]]`.'
+  ].join('\n')
+);
+check('current wikilinks preserve targets and source order', facts.outgoing, [
+  'Alpha',
+  'Missing'
+]);
+check('current citation sources preserve their parser values', facts.citationSources, [
+  '[@smith2020, p. 4]',
+  '@jones2019'
+]);
+
 if (failures.length > 0) {
   console.error(failures.join('\n'));
   process.exit(1);
 }
-console.log('note index: graph and link facts agree');
+console.log('note index: graph, link, and current-note facts agree');

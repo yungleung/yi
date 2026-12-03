@@ -55,6 +55,10 @@ export interface AppEvents {
   hint: Hint;
   /** The committed document text and revision after a load, edit, undo or redo. */
   document_changed: DocumentChanged;
+  /** The workspace's document catalogue changed: a note was made, renamed, moved or deleted. */
+  document_catalogue_changed: null;
+  /** The note index changed: a snapshot was invalidated, loaded, or re-derived from an edit. */
+  note_index_changed: null;
   /** Which layout the editor is drawn in now. */
   editor_layout_changed: 'page' | 'auto';
   /** Which view the sidebar shell has loaded, and whether it is visible. */
@@ -113,6 +117,12 @@ export const DOCUMENT_CHANGED = 'document_changed' as const;
 /** The sidebar's loaded view or visibility changed. */
 export const SIDEBAR_CHANGED = 'sidebar_changed' as const;
 
+/** The workspace's document catalogue changed, so anything caching it must re-read. */
+export const DOCUMENT_CATALOGUE_CHANGED = 'document_catalogue_changed' as const;
+
+/** The note index changed, so views derived from it must render again. */
+export const NOTE_INDEX_CHANGED = 'note_index_changed' as const;
+
 /** One event's name. */
 export type AppEventName = keyof AppEvents;
 
@@ -136,6 +146,8 @@ export const EVENT_BOUNDARIES: Readonly<
   message: 'local',
   hint: 'local',
   document_changed: 'local',
+  document_catalogue_changed: 'local',
+  note_index_changed: 'local',
   editor_layout_changed: 'local',
   sidebar_changed: 'local',
   input_source_changed: 'inbound',
