@@ -87,7 +87,8 @@ export function buildWorkspaceGraph(
 export function currentNoteLinks(
   graph: WorkspaceGraph,
   currentId: string | null,
-  current: CurrentNoteSource | null
+  current: CurrentNoteSource | null,
+  resolve: (target: string) => string | null
 ): CurrentNoteLinks {
   if (currentId === null || current === null) {
     return { outgoing: [], incoming: [], unresolved: [] };
@@ -97,16 +98,17 @@ export function currentNoteLinks(
   const currentEdges = new Map(
     graph.edges
       .filter((edge) => edge.source === currentId)
-      .map((edge) => [edge.rawTarget, edge])
+      .map((edge) => [edge.target, edge])
   );
   const outgoing = [];
   const unresolved: string[] = [];
   for (const target of current.outgoing) {
-    const edge = currentEdges.get(target);
+    const resolvedPath = resolve(target);
+    const edge = resolvedPath === null ? undefined : currentEdges.get(resolvedPath);
     if (edge) {
       const node = byPath.get(edge.target);
       if (node) {
-        outgoing.push({ target: edge.rawTarget, title: node.title, path: node.id });
+        outgoing.push({ target, title: node.title, path: node.id });
         continue;
       }
     }
@@ -116,7 +118,7 @@ export function currentNoteLinks(
   }
 
   const incoming = graph.edges
-    .filter((edge) => edge.target === currentId)
+    .filter((edge) => edge.target === currentId && edge.source !== currentId)
     .map((edge) => {
       const node = byPath.get(edge.source);
       return { target: node?.target ?? edge.source, title: node?.title ?? edge.source, path: edge.source };

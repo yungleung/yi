@@ -62,7 +62,7 @@ check(
     path: '/n/a.md',
     title: 'A',
     outgoing: ['c']
-  }),
+  }, (target) => paths.get(target) ?? null),
   {
     outgoing: [{ target: 'c', title: 'C', path: '/n/c.md' }],
     incoming: [{ target: 'b', title: 'B', path: '/n/b.md' }],
@@ -83,6 +83,29 @@ const selfGraph = buildWorkspaceGraph(
 check('a self-link remains one edge and one incoming count', selfGraph.nodes, [
   { id: '/n/self.md', target: 'self', title: 'Self', incoming: 1, outgoing: 1 }
 ]);
+
+const aliasGraph = buildWorkspaceGraph(
+  { notes: [{ path: '/n/a.md', target: 'a', title: 'A', outgoing: [] }], skipped: 0 },
+  { path: '/n/a.md', title: 'A', outgoing: ['a', 'A'] },
+  (target) => (target === 'a' || target === 'A' ? '/n/a.md' : null)
+);
+check(
+  'different spellings of one resolved note are both outgoing, never unresolved',
+  currentNoteLinks(
+    aliasGraph,
+    '/n/a.md',
+    { path: '/n/a.md', title: 'A', outgoing: ['a', 'A'] },
+    (target) => (target === 'a' || target === 'A' ? '/n/a.md' : null)
+  ),
+  {
+    outgoing: [
+      { target: 'a', title: 'A', path: '/n/a.md' },
+      { target: 'A', title: 'A', path: '/n/a.md' }
+    ],
+    incoming: [],
+    unresolved: []
+  }
+);
 
 if (failures.length > 0) {
   console.error(failures.join('\n'));
