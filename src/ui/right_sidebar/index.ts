@@ -14,3 +14,4 @@ export type { RightSidebarView } from './shell';
 export { RightSidebarNavigation } from './navigation';
 export type { RightSidebarViews } from './navigation';
 export { registerRightSidebarCommands } from './commands';
+export { WikilinksView } from './views/wikilinks';
