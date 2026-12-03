@@ -32,10 +32,19 @@ Add a `note_index` backend capability under `src-tauri/src/note_index/`.
 Its public command is:
 
 ```text
-read_workspace_note_sources(workspace: String) -> Vec<WorkspaceNoteSource>
+read_workspace_note_sources(workspace: String) -> WorkspaceNoteSnapshot
 ```
 
-The returned record is:
+The returned snapshot is:
+
+```text
+WorkspaceNoteSnapshot {
+  notes: WorkspaceNoteSource[],
+  skipped: number,
+}
+```
+
+Each note is:
 
 ```text
 WorkspaceNoteSource {
