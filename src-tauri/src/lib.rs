@@ -6,6 +6,7 @@ mod fonts;
 mod i18n;
 mod input_source;
 mod menu;
+mod note_index;
 mod program_search;
 mod session;
 mod settings;
@@ -85,6 +86,7 @@ pub fn run() {
             versioning::versioning_version_text,
             versioning::init_workspace_repository,
             versioning::commit_paths,
+            note_index::read_workspace_note_sources,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
