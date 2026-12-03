@@ -160,6 +160,16 @@ view is loaded and whether the panel is expanded. Wikilinks and Citations are
 separate `RightSidebarView` implementations; only the selected view is mounted.
 The panel has its own compact header with the current view's title and a close
 button, so closing it does not depend on finding the original status-bar control.
+The shell announces each state change as the local `right_sidebar_changed` fact:
+
+```text
+RightSidebarState {
+  view: "wikilinks" | "citations" | null,
+  visible: boolean,
+}
+```
+
+The status-bar controls read that fact for their active and pressed states.
 
 ### Wikilinks view
 
