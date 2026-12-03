@@ -1,0 +1,91 @@
+/**
+ * Checks the pure workspace graph: resolution, deduplication, counts, and
+ * outgoing/incoming/unresolved link projection.
+ */
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { rolldown } from 'rolldown';
+
+const directory = mkdtempSync(join(tmpdir(), 'yi-note-index-'));
+const bundle = await rolldown({
+  input: 'src/services/note_index/graph.ts',
+  logLevel: 'silent',
+  platform: 'node'
+});
+const { output } = await bundle.generate({ format: 'esm' });
+await bundle.close();
+const file = join(directory, 'graph.mjs');
+writeFileSync(file, output.find((chunk) => chunk.type === 'chunk').code);
+const { buildWorkspaceGraph, currentNoteLinks } = await import(pathToFileURL(file).href);
+
+const notes = [
+  { path: '/n/a.md', target: 'a', title: 'A', outgoing: ['b', 'a'] },
+  { path: '/n/b.md', target: 'b', title: 'B', outgoing: ['a', 'missing'] },
+  { path: '/n/c.md', target: 'c', title: 'C', outgoing: [] }
+];
+const paths = new Map(notes.map((note) => [note.target, note.path]));
+const graph = buildWorkspaceGraph(
+  { notes, skipped: 2 },
+  { path: '/n/a.md', title: 'A', outgoing: ['c'] },
+  (target) => paths.get(target) ?? null
+);
+
+const failures = [];
+const check = (name, actual, expected) => {
+  const a = JSON.stringify(actual);
+  const e = JSON.stringify(expected);
+  if (a !== e) failures.push(`${name}\n  expected ${e}\n  actual   ${a}`);
+};
+
+check(
+  'edges are unique and sorted by source then target',
+  graph.edges,
+  [
+    { source: '/n/a.md', target: '/n/c.md', rawTarget: 'c' },
+    { source: '/n/b.md', target: '/n/a.md', rawTarget: 'a' }
+  ]
+);
+check(
+  'counts include self-links and live current-note overrides',
+  graph.nodes,
+  [
+    { id: '/n/a.md', target: 'a', title: 'A', incoming: 1, outgoing: 1 },
+    { id: '/n/b.md', target: 'b', title: 'B', incoming: 0, outgoing: 1 },
+    { id: '/n/c.md', target: 'c', title: 'C', incoming: 1, outgoing: 0 }
+  ]
+);
+check(
+  'current links split resolved and unresolved targets',
+  currentNoteLinks(graph, '/n/a.md', {
+    path: '/n/a.md',
+    title: 'A',
+    outgoing: ['c']
+  }),
+  {
+    outgoing: [{ target: 'c', title: 'C', path: '/n/c.md' }],
+    incoming: [{ target: 'b', title: 'B', path: '/n/b.md' }],
+    unresolved: []
+  }
+);
+check('the skipped count survives graph construction', graph.skipped, 2);
+check('the current path is the emphasized node id', graph.currentId, '/n/a.md');
+
+const selfGraph = buildWorkspaceGraph(
+  {
+    notes: [{ path: '/n/self.md', target: 'self', title: 'Self', outgoing: ['self'] }],
+    skipped: 0
+  },
+  null,
+  (target) => (target === 'self' ? '/n/self.md' : null)
+);
+check('a self-link remains one edge and one incoming count', selfGraph.nodes, [
+  { id: '/n/self.md', target: 'self', title: 'Self', incoming: 1, outgoing: 1 }
+]);
+
+if (failures.length > 0) {
+  console.error(failures.join('\n'));
+  process.exit(1);
+}
+console.log('note index: graph and link facts agree');

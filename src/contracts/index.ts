@@ -17,3 +17,12 @@ export type {
   EditorSeenView
 } from './editor';
 export type { SidebarState, SidebarViewName } from './sidebar';
+export type {
+  CurrentNoteLinks,
+  CurrentNoteSource,
+  WorkspaceGraph,
+  WorkspaceGraphEdge,
+  WorkspaceGraphNode,
+  WorkspaceNoteSnapshot,
+  WorkspaceNoteSource
+} from './note_index';
