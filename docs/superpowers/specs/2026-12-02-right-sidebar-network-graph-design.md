@@ -94,11 +94,16 @@ It resolves each raw target with the same filename/frontmatter-id rules as
 WorkspaceGraph {
   nodes: {
     id,       // note path
+    target,   // filename stem or frontmatter id
     title,
     incoming,
     outgoing,
   }[],
-  edges: { source, target }[],
+  edges: {
+    source,   // source note path
+    target,   // target note path
+    rawTarget // target as written or resolved to in the source
+  }[],
 }
 ```
 
