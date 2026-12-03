@@ -129,25 +129,28 @@ all file-changing paths use one invalidation signal.
 `ContentShell` lays out:
 
 ```text
-left sidebar | left resize handle | editor | right panel | right icon rail
+left sidebar | left resize handle | editor | right panel
 ```
 
-The right panel is 20rem wide when open. The icon rail is a persistent 40px strip
-at the window's right edge.
+The right panel is 20rem wide while open and takes no space when collapsed.
 
-The rail contains:
+The right group of the status bar contains three adjacent buttons:
 
 - Wikilinks
 - Citations
+- Network graph
 
-Both are ghost square buttons with accessible labels and hover tooltips. Clicking
-an inactive icon opens that panel. Clicking the active icon closes the panel to
-the rail. Clicking the other icon switches views. The active icon uses
-`aria-pressed="true"` and the daisyUI active state.
+The first two use the existing compact status-bar button style, with accessible
+labels and hover tooltips. Clicking an inactive button opens that right-sidebar
+view. Clicking the active button closes the panel. Clicking the other button
+switches views. The active button uses `aria-pressed="true"` and the daisyUI
+active state.
 
 The shell and both views live under `src/ui/right_sidebar/`. The shell owns which
 view is loaded and whether the panel is expanded. Wikilinks and Citations are
 separate `RightSidebarView` implementations; only the selected view is mounted.
+The panel has its own compact header with the current view's title and a close
+button, so closing it does not depend on finding the original status-bar control.
 
 ### Wikilinks view
 
@@ -178,7 +181,7 @@ uncited library entries. Empty and unavailable states distinguish:
 
 ### Graph overlay
 
-Add a Network graph icon button to the right group of the status bar.
+The third status-bar button opens the whole-workspace graph.
 
 The button always opens the graph overlay; it does not toggle the overlay closed.
 The overlay follows the existing floating-surface conventions and uses a large
@@ -218,8 +221,8 @@ All controls enter through the app command runtime:
   null }`; null closes the expanded panel.
 - `view:showNetworkGraph` with null input.
 
-The right-sidebar icon rail and status-bar graph button register these commands.
-Probe and future MCP triggers use the same command ids.
+The three status-bar buttons register these commands. Probe and future MCP
+triggers use the same command ids.
 
 ## Error and performance behavior
 
@@ -235,7 +238,7 @@ Probe and future MCP triggers use the same command ids.
 
 ## Accessibility
 
-- Rail buttons have localized accessible names and pressed states.
+- Status-bar view buttons have localized accessible names and pressed states.
 - Panel headings identify the active view.
 - Link rows are real buttons with visible focus.
 - The graph overlay has `role="dialog"` and `aria-modal="true"`.
@@ -267,7 +270,7 @@ Probe and future MCP triggers use the same command ids.
 
 ### App probes
 
-- The rail opens, switches, and collapses each right-sidebar view.
+- The status-bar buttons open, switch, and collapse each right-sidebar view.
 - Outgoing, incoming, and unresolved groups update after edits and note changes.
 - Citation rows contain only works cited by the current note and use the selected
   CSL style.
