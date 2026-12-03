@@ -12,6 +12,7 @@ export {
   DOCUMENT_CHANGED,
   EVENT_BOUNDARIES,
   NOTE_INDEX_CHANGED,
+  RIGHT_SIDEBAR_CHANGED,
   SIDEBAR_CHANGED,
   isInboundEvent
 } from './contracts';

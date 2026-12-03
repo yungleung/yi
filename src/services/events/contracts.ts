@@ -27,6 +27,7 @@ import type { ExportActivityState } from '../export_activity';
 import type {
   EditorChangeReason,
   EditorDocumentChanged,
+  RightSidebarState,
   SidebarState
 } from '../../contracts';
 
@@ -63,6 +64,8 @@ export interface AppEvents {
   editor_layout_changed: 'page' | 'auto';
   /** Which view the sidebar shell has loaded, and whether it is visible. */
   sidebar_changed: SidebarState;
+  /** Which view the right sidebar has loaded, and whether it is visible. */
+  right_sidebar_changed: RightSidebarState;
   /** The system selected a different keyboard input source. */
   input_source_changed: null;
   /** The bibliography was reloaded, so anything showing a citation must render again. */
@@ -117,6 +120,9 @@ export const DOCUMENT_CHANGED = 'document_changed' as const;
 /** The sidebar's loaded view or visibility changed. */
 export const SIDEBAR_CHANGED = 'sidebar_changed' as const;
 
+/** The right sidebar's loaded view or visibility changed. */
+export const RIGHT_SIDEBAR_CHANGED = 'right_sidebar_changed' as const;
+
 /** The workspace's document catalogue changed, so anything caching it must re-read. */
 export const DOCUMENT_CATALOGUE_CHANGED = 'document_catalogue_changed' as const;
 
@@ -150,6 +156,7 @@ export const EVENT_BOUNDARIES: Readonly<
   note_index_changed: 'local',
   editor_layout_changed: 'local',
   sidebar_changed: 'local',
+  right_sidebar_changed: 'local',
   input_source_changed: 'inbound',
   citation_updated: 'local',
   export_activity_changed: 'local',

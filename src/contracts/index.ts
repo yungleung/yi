@@ -18,6 +18,11 @@ export type {
 } from './editor';
 export type { SidebarState, SidebarViewName } from './sidebar';
 export type {
+  RightSidebarState,
+  RightSidebarViewName,
+  ShowRightSidebarInput
+} from './right_sidebar';
+export type {
   CurrentNoteLinks,
   CurrentNoteSource,
   WorkspaceGraph,
