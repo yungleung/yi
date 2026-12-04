@@ -172,6 +172,10 @@ npm run probe -- --with-workspace --fixture \
   test/probes/note-index-cost.js
 ```
 
+Run `note-index-stale-load.js` with `--with-workspace`; it opens and restores
+the fixture config itself while proving an invalidation during a load cannot
+publish a stale graph.
+
 **The fixture is a test's, never the reader's.** The app you develop against is the maintainer's
 own: its config names their workspace, their bibliography and their layout, and its session holds
 the documents they had open. So a run that points it at this folder — or at a folder a probe made —
