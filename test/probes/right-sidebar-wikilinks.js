@@ -73,10 +73,28 @@
     previous = await t.openWorkspace(workspace);
 
     await session.documentSession.openPath(aPath);
-    await t.command('view:showRightSidebar', { view: 'wikilinks' }, 'toolbar');
+    await t.command('view:showRightSidebar', { view: null }, 'toolbar');
+    const wikilinksButton = document.querySelector('[data-note-view="wikilinks"]');
+    wikilinksButton?.click();
 
     await waitFor(view, Boolean);
     check('the wikilinks view is mounted', view() !== null, Boolean(view()));
+    check(
+      'the status-bar control shows it is active',
+      wikilinksButton?.getAttribute('aria-pressed'),
+      'true'
+    );
+    wikilinksButton?.click();
+    await waitFor(
+      () => document.querySelector('[data-right-sidebar]')?.classList.contains('hidden'),
+      (hidden) => hidden === true
+    );
+    check('the active status control closes the panel', wikilinksButton?.getAttribute('aria-pressed'), 'false');
+    wikilinksButton?.click();
+    await waitFor(
+      () => document.querySelector('[data-right-sidebar]')?.classList.contains('hidden'),
+      (hidden) => hidden === false
+    );
 
     await waitFor(() => sectionTitles().length, (length) => length === 3);
     check('the three sections carry their titles', sectionTitles(), ['Outgoing', 'Incoming', 'Unresolved']);
@@ -97,8 +115,23 @@
 
     // Type `[[C]]` at the end of B; the live editor text reaches the index.
     const block = [...t.blocks()].at(-1);
-    await t.click(block, 0.95, 0.5);
-    document.execCommand('insertText', false, '[[C]]');
+    const text = [...t.textNodesIn(block)].filter((node) => node.data.length > 0).at(-1);
+    const range = document.createRange();
+    range.setStart(text, text.data.length);
+    range.collapse(true);
+    const at = range.getBoundingClientRect();
+    const point = {
+      bubbles: true,
+      cancelable: true,
+      clientX: at.left + 1,
+      clientY: at.top + at.height / 2
+    };
+    text.parentElement.dispatchEvent(new PointerEvent('pointerdown', point));
+    text.parentElement.dispatchEvent(new PointerEvent('pointerup', point));
+    text.parentElement.dispatchEvent(new MouseEvent('click', point));
+    await t.sleep(120);
+    const inserted = document.execCommand('insertText', false, '[[C]]');
+    check('the typed link reaches the live document', inserted, true);
     await waitFor(() => resolvedRows(0), (rows) => rows.includes('Cee'));
     check('a typed link appears under Outgoing without a rescan', resolvedRows(0).includes('Cee'), resolvedRows(0));
   } finally {

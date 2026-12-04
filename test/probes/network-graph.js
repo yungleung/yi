@@ -81,20 +81,44 @@
     check('the overlay opens', overlay()?.classList.contains('is-open'), true);
     check('four notes and five edges are drawn', overlay()?.dataset.networkGraphStats, '4:5');
     check('the current note is marked', overlay()?.dataset.graphCurrentNode, aPath);
+    const panel = overlay()?.querySelector('[role="dialog"]');
+    const panelBox = panel?.getBoundingClientRect();
+    const canvasBox = overlay()?.querySelector('[data-graph-canvas]')?.getBoundingClientRect();
+    check(
+      'the graph is a large standalone panel inside the window',
+      panelBox !== undefined &&
+        panelBox.width >= window.innerWidth * 0.75 &&
+        panelBox.height >= window.innerHeight * 0.7 &&
+        panelBox.left >= 0 &&
+        panelBox.right <= window.innerWidth &&
+        panelBox.top >= 0 &&
+        panelBox.bottom <= window.innerHeight,
+      true
+    );
+    check(
+      'the graph canvas has room to explore',
+      canvasBox !== undefined && canvasBox.width > 500 && canvasBox.height > 300,
+      true
+    );
+    check('the whole panel keeps workspace paths out of visible text', panel?.textContent?.includes(workspace), false);
 
     const cy = graphModule.networkGraphOverlay.core;
     check('the current node carries the emphasis class', cy.getElementById(aPath).hasClass('current'), true);
 
     const initialZoom = zoom();
-    overlay().querySelector('[data-graph-zoom-in]').click();
-    const zoomedIn = await waitFor(zoom, (value) => value > initialZoom);
-    check('zoom in changes the graph scale', zoomedIn > initialZoom, true);
     overlay().querySelector('[data-graph-zoom-out]').click();
-    const zoomedOut = await waitFor(zoom, (value) => value < zoomedIn);
-    check('zoom out changes the graph scale', zoomedOut < zoomedIn, true);
+    const zoomedOut = await waitFor(zoom, (value) => value < initialZoom);
+    check('zoom out changes the graph scale', zoomedOut < initialZoom, true);
+    overlay().querySelector('[data-graph-zoom-in]').click();
+    const zoomedIn = await waitFor(zoom, (value) => value > zoomedOut);
+    check('zoom in changes the graph scale', zoomedIn > zoomedOut, true);
+    const fitBefore = Number(overlay()?.dataset.graphFitCount ?? '0');
     overlay().querySelector('[data-graph-fit]').click();
-    const fitted = await waitFor(zoom, (value) => value !== zoomedOut);
-    check('fit changes the graph scale', fitted !== zoomedOut, true);
+    const fitAfter = await waitFor(
+      () => Number(overlay()?.dataset.graphFitCount ?? '0'),
+      (value) => value > fitBefore
+    );
+    check('fit fits the graph to its content', fitAfter > fitBefore, true);
 
     cy.getElementById(dPath).emit('mouseover');
     const hover = await waitFor(

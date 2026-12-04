@@ -508,6 +508,16 @@ documents (`real-doc-math`, `real-docs`).
 `listing-source-horizontal-caret` holds the source box's horizontal scroll across
 both typing and deleting at the end of a long fenced-code opening line.
 
+The note-view feature is held by four focused probes. `right-sidebar-wikilinks` builds three notes,
+checks outgoing/incoming/unresolved rows from the live index, verifies the status control toggles the
+panel, opens a linked note, and types a new link without rescanning. `right-sidebar-citations` proves
+that a note with two cited works shows exactly those CSL-formatted entries, separately surfaces an
+unknown key, and shows the empty state for prose without citations. `network-graph` builds four notes
+and five direct links, then checks the standalone overlay, current-node emphasis, zoom/fit, hover
+counts without a path, navigation, and Escape. `note-index-cost` indexes the 323 KB fixture note in
+its seven-note workspace, asserts one remark parse, reports index time, and checks that opening and
+closing the right sidebar leaves the editor's mounted block count unchanged.
+
 `npm run probe:all` prints every probe's name and result as it goes, which is the
 live index; the newest probes carry a header naming what they cover:
 

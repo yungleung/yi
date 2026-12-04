@@ -14,12 +14,21 @@ import { TitleBar } from './ui/title_bar';
 import {
   ExportProgressStatus,
   LayoutStatus,
+  NoteViewStatus,
   SavedStatus,
   SidebarViewStatus,
   StackStatus,
   VersionStatus,
   WordsCountStatus
 } from './ui/status_bar/index';
+import {
+  CitationsView,
+  RightSidebarNavigation,
+  RightSidebarShell,
+  WikilinksView,
+  registerRightSidebarCommands
+} from './ui/right_sidebar';
+import { networkGraphOverlay } from './ui/network_graph';
 import { MarkdownEditor } from './ui/editor_panel';
 import { Sidebar } from './ui/sidebar';
 import { SidebarNavigation } from './ui/sidebar_navigation';
@@ -101,6 +110,17 @@ function createAppShell(): MarkdownEditor {
   });
   const sidebarToggle = new SidebarToggle();
   const sidebarViewStatus = new SidebarViewStatus();
+  const wikilinksView = new WikilinksView();
+  const citationsView = new CitationsView();
+  const rightSidebar = new RightSidebarShell();
+  const rightSidebarNavigation = new RightSidebarNavigation(rightSidebar, {
+    wikilinks: wikilinksView,
+    citations: citationsView
+  });
+  const noteViewStatus = new NoteViewStatus();
+  registerRightSidebarCommands(rightSidebarNavigation, () => {
+    void networkGraphOverlay.open();
+  });
   const contentShell = new ContentShell();
   const resizeHandle = new ResizeHandle((width) => {
     sidebar.setWidth(width);
@@ -125,6 +145,7 @@ function createAppShell(): MarkdownEditor {
   sidebarNavigation.start();
   resizeHandle.mount(contentShell.element);
   editor.mount(contentShell.element);
+  rightSidebar.mount(contentShell.element);
   contentShell.mount(root);
   statusBar.mount(root);
   // What the app tells the reader: the cards listen for `MESSAGE_EVENT` from here on.
@@ -144,6 +165,7 @@ function createAppShell(): MarkdownEditor {
   }
 
   statusBar.addComponent(wordsCount, 'right');
+  statusBar.addComponent(noteViewStatus, 'right');
   statusBar.addComponent(layoutStatus, 'right');
   statusBar.addComponent(stackStatus, 'right');
   statusBar.addComponent(savedStatus, 'right');

@@ -177,7 +177,8 @@ export class NetworkGraphOverlay extends FloatingSurface {
     this.stage.className = 'relative min-h-0 flex-1';
 
     this.canvas = document.createElement('div');
-    this.canvas.className = 'absolute inset-0';
+    this.canvas.className = 'h-full w-full';
+    this.canvas.setAttribute('data-graph-canvas', 'true');
 
     this.message = document.createElement('div');
     this.message.className =
@@ -382,6 +383,9 @@ export class NetworkGraphOverlay extends FloatingSurface {
       return;
     }
     this.core.fit(undefined, 36);
+    this.element.dataset.graphFitCount = String(
+      Number(this.element.dataset.graphFitCount ?? '0') + 1
+    );
     this.updateZoom();
   }
 
