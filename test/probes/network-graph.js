@@ -18,6 +18,7 @@
   const files = await t.app('/src/api/files.ts');
   const session = await t.app('/src/services/session/index.ts');
   const graphModule = await t.app('/src/ui/network_graph/index.ts');
+  const indexModule = await t.app('/src/services/note_index/index.ts');
 
   const home = await t.homeDir();
   const workspace = `${home}/yi-probe-network-graph`;
@@ -25,6 +26,7 @@
   const bPath = `${workspace}/B.md`;
   const cPath = `${workspace}/C.md`;
   const dPath = `${workspace}/D.md`;
+  const outsidePath = `${home}/yi-probe-network-graph-outside.md`;
 
   const overlay = () => document.querySelector('[data-network-graph]');
   const zoom = () => Number(overlay()?.dataset.graphZoom);
@@ -67,10 +69,12 @@
     await files.createEntry(workspace, 'B.md', true);
     await files.createEntry(workspace, 'C.md', true);
     await files.createEntry(workspace, 'D.md', true);
+    await files.createEntry(home, 'yi-probe-network-graph-outside.md', true);
     await files.writeTextAtomically(aPath, '# Alpha\n\n[[B]] and [[C]]\n');
     await files.writeTextAtomically(bPath, '# Beta\n\n[[A]]\n');
     await files.writeTextAtomically(cPath, '# Gamma\n\n[[A]]\n');
     await files.writeTextAtomically(dPath, '# Delta\n\n[[C]]\n');
+    await files.writeTextAtomically(outsidePath, '# Outside\n');
     previous = await t.openWorkspace(workspace);
 
     await openPath(aPath);
@@ -141,6 +145,48 @@
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await waitFor(() => overlay()?.classList.contains('is-open'), (open) => open === false);
     check('Escape closes the overlay', overlay()?.classList.contains('is-open'), false);
+
+    // Reopening while the first graph request is still in flight must start a
+    // fresh load rather than returning from the old request's loading guard.
+    const originalEnsure = indexModule.noteIndex.ensure;
+    let releaseFirst;
+    const firstLoad = new Promise((resolve) => {
+      releaseFirst = resolve;
+    });
+    let calls = 0;
+    indexModule.noteIndex.ensure = async () => {
+      if (calls++ === 0) {
+        await firstLoad;
+      }
+      return originalEnsure.call(indexModule.noteIndex);
+    };
+    try {
+      await t.command('view:showNetworkGraph', null, 'toolbar');
+      await waitFor(() => overlay()?.classList.contains('is-open'), Boolean);
+      graphModule.networkGraphOverlay.close();
+      await t.command('view:showNetworkGraph', null, 'toolbar');
+      await waitFor(() => overlay()?.dataset.networkGraphStats, (stats) => stats === '4:5');
+      check('reopening during the first load still renders the graph', overlay()?.dataset.networkGraphStats, '4:5');
+    } finally {
+      releaseFirst();
+      indexModule.noteIndex.ensure = originalEnsure;
+    }
+
+    graphModule.networkGraphOverlay.close();
+    await openPath(outsidePath);
+    await waitFor(() => session.documentSession.current()?.path, (path) => path === outsidePath);
+    await t.command('view:showNetworkGraph', null, 'toolbar');
+    await waitFor(() => overlay()?.dataset.networkGraphStats, (stats) => stats === '4:5');
+    check(
+      'a note outside the workspace leaves every graph node unemphasized',
+      overlay()?.dataset.graphCurrentNode,
+      undefined
+    );
+    check(
+      'and the overlay names the current-note mismatch',
+      overlay()?.querySelector('header')?.textContent?.includes('The current note is not in this workspace.'),
+      true
+    );
   } finally {
     graphModule.networkGraphOverlay.close();
     await t.restoreWorkspace(previous);
@@ -148,6 +194,11 @@
       await files.deleteEntry(workspace);
     } catch {
       // Nothing to remove if the folder was never created.
+    }
+    try {
+      await files.deleteEntry(outsidePath);
+    } catch {
+      // Nothing to remove if the file was never created.
     }
   }
 

@@ -208,6 +208,11 @@ export class NetworkGraphOverlay extends FloatingSurface {
     });
     void eventManager.on(NOTE_INDEX_CHANGED, () => void this.reloadIfOpen());
     void eventManager.on(DOCUMENT_SESSION_CHANGED, () => void this.reloadIfOpen());
+    void eventManager.on('config_changed', () => {
+      if (this.core) {
+        this.core.style(graphStyle());
+      }
+    });
     document.addEventListener('keydown', (event) => this.handleKey(event));
   }
 
@@ -215,7 +220,7 @@ export class NetworkGraphOverlay extends FloatingSurface {
   async open(): Promise<void> {
     super.open();
     this.element.classList.add('is-open');
-    await this.loadGraph();
+    await this.loadGraph(true);
   }
 
   /** Hides the overlay and releases Cytoscape's canvas and listeners. */
@@ -254,8 +259,8 @@ export class NetworkGraphOverlay extends FloatingSurface {
     }
   }
 
-  private async loadGraph(): Promise<void> {
-    if (this.loading) {
+  private async loadGraph(force = false): Promise<void> {
+    if (this.loading && !force) {
       return;
     }
     this.loading = true;
@@ -353,8 +358,10 @@ export class NetworkGraphOverlay extends FloatingSurface {
     this.info.textContent = text;
     this.info.dataset.graphInfo = text;
     const position = node.renderedPosition();
-    this.info.style.left = `${Math.round(position.x + 14)}px`;
-    this.info.style.top = `${Math.round(position.y + 14)}px`;
+    const left = Math.max(8, Math.min(position.x + 14, this.stage.clientWidth - this.info.offsetWidth - 8));
+    const top = Math.max(8, Math.min(position.y + 14, this.stage.clientHeight - this.info.offsetHeight - 8));
+    this.info.style.left = `${Math.round(left)}px`;
+    this.info.style.top = `${Math.round(top)}px`;
     this.info.classList.remove('hidden');
   }
 
@@ -411,7 +418,7 @@ export class NetworkGraphOverlay extends FloatingSurface {
       return;
     }
     const target = event.target as HTMLElement | null;
-    if (target?.matches('input, textarea, [contenteditable="true"]')) {
+    if (target instanceof HTMLElement && target.matches('input, textarea, [contenteditable="true"]')) {
       return;
     }
     if (event.key === '+' || event.key === '=') {

@@ -49,6 +49,7 @@ class NoteIndex {
   private overrideText: string | null = null;
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
   private loadPromise: Promise<WorkspaceGraph> | null = null;
+  private generation = 0;
 
   constructor() {
     // A file made, renamed, moved or deleted means the snapshot no longer names the
@@ -80,9 +81,20 @@ class NoteIndex {
       return this.graph;
     }
     if (!this.loadPromise) {
-      this.loadPromise = this.load().finally(() => {
-        this.loadPromise = null;
-      });
+      const load = this.load();
+      this.loadPromise = load;
+      load.then(
+        () => {
+          if (this.loadPromise === load) {
+            this.loadPromise = null;
+          }
+        },
+        () => {
+          if (this.loadPromise === load) {
+            this.loadPromise = null;
+          }
+        }
+      );
     }
     return this.loadPromise;
   }
@@ -93,29 +105,6 @@ class NoteIndex {
    */
   links(): CurrentNoteLinks {
     return this.projectLinks(this.graph, this.currentSource());
-  }
-
-  /**
-   * The current note's links as the workspace snapshot holds them on disk, without the
-   * live editor override. The sidebar reads `links()`; this is the saved-state answer.
-   */
-  allLinks(): CurrentNoteLinks {
-    if (!this.snapshot) {
-      return { outgoing: [], incoming: [], unresolved: [] };
-    }
-    const document = documentSession.current();
-    const disk = document?.path
-      ? this.snapshot.notes.find((note) => note.path === document.path) ?? null
-      : null;
-    const diskSource: CurrentNoteSource = {
-      path: document?.path ?? null,
-      title: disk?.title ?? document?.title ?? '',
-      outgoing: disk?.outgoing ?? []
-    };
-    const diskGraph = buildWorkspaceGraph(this.snapshot, diskSource, (target) =>
-      this.resolveMap?.get(target) ?? null
-    );
-    return this.projectLinks(diskGraph, diskSource);
   }
 
   /** The current note's citation sources, in the order the parser found them. */
@@ -130,6 +119,7 @@ class NoteIndex {
    */
   invalidate(): void {
     const hadSnapshot = this.snapshot !== null;
+    this.generation += 1;
     this.clearRefreshTimer();
     this.snapshot = null;
     this.graph = null;
@@ -142,39 +132,55 @@ class NoteIndex {
   }
 
   private async load(): Promise<WorkspaceGraph> {
-    const workspace = configManager.get()?.workspace;
-    const snapshot: WorkspaceNoteSnapshot = workspace
-      ? await readWorkspaceNoteSources(workspace)
-      : { notes: [], skipped: 0 };
-    this.snapshot = snapshot;
-    const facts = extractCurrentNoteFacts(
-      this.overrideText ?? documentSession.current()?.content ?? ''
-    );
-    this.currentFacts = facts;
-    this.resolveMap = await this.resolveTargets(snapshot, facts.outgoing);
-    const graph = buildWorkspaceGraph(snapshot, this.currentSource(), (target) =>
-      this.resolveMap!.get(target) ?? null
-    );
-    this.graph = graph;
-    void eventManager.emit(NOTE_INDEX_CHANGED);
-    return graph;
+    for (;;) {
+      const generation = this.generation;
+      const workspace = configManager.get()?.workspace;
+      const snapshot: WorkspaceNoteSnapshot = workspace
+        ? await readWorkspaceNoteSources(workspace)
+        : { notes: [], skipped: 0 };
+      if (generation !== this.generation) {
+        continue;
+      }
+      const facts = extractCurrentNoteFacts(
+        this.overrideText ?? documentSession.current()?.content ?? ''
+      );
+      const resolveMap = await this.resolveTargets(snapshot, facts.outgoing);
+      if (generation !== this.generation) {
+        continue;
+      }
+      this.snapshot = snapshot;
+      this.currentFacts = facts;
+      this.resolveMap = resolveMap;
+      const graph = buildWorkspaceGraph(snapshot, this.currentSource(), (target) =>
+        resolveMap.get(target) ?? null
+      );
+      this.graph = graph;
+      void eventManager.emit(NOTE_INDEX_CHANGED);
+      return graph;
+    }
   }
 
   private async refreshCurrentFacts(): Promise<void> {
-    if (!this.snapshot) {
+    const snapshot = this.snapshot;
+    if (!snapshot) {
       return;
     }
+    const generation = this.generation;
     const text = this.overrideText ?? documentSession.current()?.content ?? '';
     const facts = extractCurrentNoteFacts(text);
-    this.currentFacts = facts;
-    this.resolveMap ??= new Map<string, string | null>();
+    const resolveMap = this.resolveMap ?? new Map<string, string | null>();
     for (const target of facts.outgoing) {
-      if (!this.resolveMap.has(target)) {
-        this.resolveMap.set(target, await documentManager.resolve(target));
+      if (!resolveMap.has(target)) {
+        resolveMap.set(target, await documentManager.resolve(target));
+        if (generation !== this.generation || snapshot !== this.snapshot) {
+          return;
+        }
       }
     }
-    const graph = buildWorkspaceGraph(this.snapshot, this.currentSource(), (target) =>
-      this.resolveMap!.get(target) ?? null
+    this.currentFacts = facts;
+    this.resolveMap = resolveMap;
+    const graph = buildWorkspaceGraph(snapshot, this.currentSource(), (target) =>
+      resolveMap.get(target) ?? null
     );
     this.graph = graph;
     void eventManager.emit(NOTE_INDEX_CHANGED);

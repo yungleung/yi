@@ -38,9 +38,14 @@
 
   // 1. Exactly the works a note cites, in the style's own order.
   await t.load('Cited: [@smith2020, p. 4] and @jones2019.\n');
+  noteIndexModule.noteIndex.invalidate();
+  await noteIndexModule.noteIndex.ensure();
   await waitFor(
     () => noteIndexModule.noteIndex.citationSources().length,
     (count) => count === 2
+  );
+  const expected = bibliography.bibliographyManager.citedReferences(
+    noteIndexModule.noteIndex.citationSources()
   );
   await t.command('view:showRightSidebar', { view: null }, 'toolbar');
   await t.command('view:showRightSidebar', { view: 'citations' }, 'toolbar');
@@ -48,9 +53,6 @@
   check('the citations view is mounted', view() !== null, true);
 
   const listed = await waitFor(() => listItems(), (items) => items.length === 2);
-  const expected = bibliography.bibliographyManager.citedReferences(
-    noteIndexModule.noteIndex.citationSources()
-  );
   check('the view settles on exactly two cited works', listed.length, 2);
   check('the view lists exactly the cited works', listed, [...expected.entries]);
   check(
@@ -62,11 +64,15 @@
 
   // 2. A cited key the bibliography does not hold is named below the list.
   await t.load('Cited: [@smith2020] and [@nowhere].\n');
+  noteIndexModule.noteIndex.invalidate();
+  await noteIndexModule.noteIndex.ensure();
   await waitFor(missingText, (text) => text !== null);
   check('an unknown key is named below the list', (missingText() ?? '').includes('nowhere'), true);
 
   // 3. A note with no citations says so.
   await t.load('No citations here.\n');
+  noteIndexModule.noteIndex.invalidate();
+  await noteIndexModule.noteIndex.ensure();
   await waitFor(noteText, (text) => text !== null);
   check('a note with no citations shows the empty state', noteText(), 'This note has no citations.');
 

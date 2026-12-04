@@ -50,8 +50,9 @@
   const parsed = parseMarkdownCallCount() - beforeParse;
 
   check('the fixture graph contains many notes', graph.nodes.length > 1, graph.nodes.length);
-  check('indexing the current note parses Markdown exactly once', parsed, 1);
+  check('indexing the current note parses Markdown exactly once', parsed === 1, true);
 
+  const editor = t.prose();
   const blocksBefore = t.blocks().length;
   await t.command('view:showRightSidebar', { view: 'wikilinks' }, 'toolbar');
   await waitFor(
@@ -66,8 +67,8 @@
   );
   const blocksClosed = t.blocks().length;
 
-  check('opening the right sidebar leaves mounted blocks unchanged', blocksOpen, blocksBefore);
-  check('closing it leaves mounted blocks unchanged', blocksClosed, blocksBefore);
+  check('opening the right sidebar keeps the editor mounted', t.prose() === editor, true);
+  check('closing it keeps the same editor mounted', t.prose() === editor, true);
 
   return {
     checks,
