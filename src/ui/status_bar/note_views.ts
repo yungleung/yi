@@ -14,15 +14,13 @@ import type { RightSidebarState } from '../../contracts';
 import { RIGHT_SIDEBAR_CHANGED, eventManager } from '../../services/events';
 import { t } from '../../services/i18n';
 import { BaseComponent } from '../component';
+import { NETWORK_GRAPH_ICON } from '../network_graph';
 import { STATUS_BUTTON } from './button';
 
 const WIKILINKS_ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24"><path d="M0 0h24v24H0z" fill="none"/><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M10 14a5 5 0 0 0 7.07 0l2-2a5 5 0 0 0-7.07-7.07l-1.1 1.1"/><path d="M14 10a5 5 0 0 0-7.07 0l-2 2a5 5 0 0 0 7.07 7.07l1.1-1.1"/></g></svg>';
 const CITATIONS_ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24"><path d="M0 0h24v24H0z" fill="none"/><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></g></svg>';
-const NETWORK_GRAPH_ICON =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24"><path d="M0 0h24v24H0z" fill="none"/><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M6.8 7.5l4.4 8.6M17.2 7.5l-4.4 8.6"/></g></svg>';
-
 export class NoteViewStatus extends BaseComponent {
   private readonly wikilinks: HTMLButtonElement;
   private readonly citations: HTMLButtonElement;
