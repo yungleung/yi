@@ -84,6 +84,16 @@
       wikilinksButton?.getAttribute('aria-pressed'),
       'true'
     );
+    const glyphPaths = [
+      ...(wikilinksButton?.querySelectorAll('svg path') ?? [])
+    ].map((path) => path.getAttribute('d'));
+    check(
+      'the wikilink control draws two parallel opposite arrows',
+      glyphPaths.length === 2 &&
+        glyphPaths[0]?.includes('M4 7h14') &&
+        glyphPaths[1]?.includes('M20 17H6'),
+      glyphPaths
+    );
     wikilinksButton?.click();
     await waitFor(
       () => document.querySelector('[data-right-sidebar]')?.classList.contains('hidden'),
