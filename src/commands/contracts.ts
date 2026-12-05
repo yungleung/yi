@@ -15,7 +15,8 @@ import { TABLE_COMMANDS, type TableCommand } from '../ui/markdown/syntax/table';
 import type { TableTarget } from '../ui/markdown/editing/table';
 import type {
   EditorDocumentPosition,
-  EditorReplaceRange
+  EditorReplaceRange,
+  ShowRightSidebarInput
 } from '../contracts';
 
 /** What a command may change when it runs. */
@@ -113,6 +114,8 @@ export type CommandContracts = FormattingContracts &
     'session:drop': CommandContract<string>;
     'view:togglePage': NoInputContract;
     'view:toggleSidebarView': NoInputContract;
+    'view:showRightSidebar': CommandContract<ShowRightSidebarInput>;
+    'view:showNetworkGraph': NoInputContract;
     'find:open': NoInputContract;
     'find:replace': NoInputContract;
     'find:close': NoInputContract;
@@ -164,6 +167,26 @@ function parseOptionalString(value: unknown, name: string): string | null {
     return null;
   }
   return parseRequiredString(value, name);
+}
+
+/**
+ * Reads the view a right-sidebar trigger names, or null to close the panel.
+ *
+ * Example: `{ view: 'wikilinks' }` returns itself; `{ view: 'graph' }` throws
+ * before feature code sees it, because the graph is not a sidebar view.
+ */
+function parseShowRightSidebar(value: unknown): ShowRightSidebarInput {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new CommandInputError('right sidebar input must be an object');
+  }
+  const view = (value as { view?: unknown }).view;
+  if (view === null) {
+    return { view: null };
+  }
+  if (view !== 'wikilinks' && view !== 'citations') {
+    throw new CommandInputError('right sidebar view must be wikilinks, citations, or null');
+  }
+  return { view };
 }
 
 /**
@@ -416,6 +439,14 @@ export const commandContracts: CommandContracts = {
   'view:togglePage': noInput('switch between the page and full-width layout'),
   'view:toggleSidebarView': noInput('switch the sidebar between workspace and contents'),
   'view:toggleSidebar': noInput('toggle the workspace sidebar'),
+  'view:showRightSidebar': {
+    effect: 'none',
+    timing: 'sync',
+    exposure: 'public',
+    description: 'show a right-sidebar view, or close it',
+    parse: parseShowRightSidebar
+  },
+  'view:showNetworkGraph': noInput('open the workspace network graph'),
   'find:open': noInput('open find'),
   'find:replace': noInput('open find and replace'),
   'find:close': noInput('close find'),

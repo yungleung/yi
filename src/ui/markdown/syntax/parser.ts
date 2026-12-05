@@ -40,12 +40,26 @@ import {
 export { serializeMarkdown };
 
 const parseProcessor = createParseProcessor(remarkDeflistCompat);
+let parseMarkdownCalls = 0;
 
 export interface ParseOptions {
   theoremVocabulary?: TheoremVocabulary;
 }
 
+/**
+ * How many calls this parser has handled in the running window.
+ *
+ * Example: a performance probe records one before and after indexing a
+ * many-note workspace; a delta of one proves only the current note was fully
+ * parsed, while a delta equal to the note count proves the graph scanned with
+ * remark.
+ */
+export function parseMarkdownCallCount(): number {
+  return parseMarkdownCalls;
+}
+
 export function parseMarkdown(markdown: string, options: ParseOptions = {}): Root {
+  parseMarkdownCalls += 1;
   const theoremVocabulary =
     options.theoremVocabulary ??
     theoremVocabularyFromFrontmatter(frontmatterText(markdown));

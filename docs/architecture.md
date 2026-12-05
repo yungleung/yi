@@ -78,7 +78,9 @@ There is no second `editor_edited` or `markdown_content_changed` notification.
 | Markdown editing | `editing/*`, `editing/editor_interactions.ts`, `markdown_editor.ts`, `click_routing.ts` | the Markdown layers above, shared contracts and narrow integration ports |
 | Markdown commands | `commands/*` | editing rules, the app-wide command contracts/runtime and trigger mapping; this capability owns command registration but not shell or native-menu presentation |
 | Command and event application | `src/commands/*`, `src/services/events/*`, `src/services/session/*` | public Markdown vocabulary, shared contracts and application services |
+| Workspace note index | `src/services/note_index/*`, `src/api/note_index.ts`, `src-tauri/src/note_index/*` | the Rust command owns cross-platform source discovery; the TypeScript service owns snapshot caching, target resolution, graph/link rules and the current-note parse; both may use shared contracts but neither may enter shell presentation |
 | Shell presentation | `ui/find/*`, `ui/image/*`, `ui/table/*`, `ui/editor_panel.ts` | `src/commands`, application services and Markdown's public entrypoints; this is where dialogs, translated status, native menus and window presentation are chosen |
+| Note-view shell | `src/ui/right_sidebar/*`, `src/ui/status_bar/note_views.ts`, `src/ui/network_graph/*` | command runtime, typed events, the public note-index/bibliography/session services, shared right-sidebar contracts and `ui/floating/*` |
 
 The rule that matters: **a syntax module never reaches into the DOM.** That is what
 keeps the rules testable in Node, and it is the boundary most likely to be broken by
@@ -126,6 +128,13 @@ visibility control and the far-left status-bar view switch are separate chrome c
 request `view:toggleSidebar` and `view:toggleSidebarView`, and both redraw from the typed
 `sidebar_changed` fact owned by `SidebarNavigation`. The shared `SidebarState` vocabulary lives in
 `src/contracts/sidebar.ts`.
+
+The right-hand note views use the same arrangement without an icon rail: `NoteViewStatus` is a
+status-bar control family, `RightSidebarNavigation` owns `right_sidebar_changed`, and the shell
+mounts one `RightSidebarView` at a time. The network control instead opens the standalone
+`NetworkGraphOverlay`; it is not a right-sidebar view. The graph reads `WorkspaceGraph` from the
+note-index service, whose Rust scanner returns compact source facts for every note while remark
+runs only for the current note.
 
 ### One fact, one home
 

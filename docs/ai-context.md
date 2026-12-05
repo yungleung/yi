@@ -971,6 +971,28 @@ typed local `sidebar_changed` fact; `src/contracts/sidebar.ts` is the one home f
 state. Switching views reveals the sidebar without changing its width or remembered open state,
 and the Contents view reads heading levels from the document rather than parsing Markdown again.
 
+The right sidebar follows the same shell-and-views rule and has no icon rail of its own. Three
+status-bar controls request `view:showRightSidebar` for Wikilinks or Citations, or
+`view:showNetworkGraph` for the graph. `RightSidebarNavigation` owns the selected view and announces
+`right_sidebar_changed`; `RightSidebarShell` mounts only the requested view. Opening or closing the
+panel does not recreate the editor or its mounted blocks.
+
+The note index has two owners. Rust (`src-tauri/src/note_index/`) walks the workspace and reads each
+Markdown file's frontmatter, first heading, and wikilink targets without running remark.
+TypeScript (`src/services/note_index/`) caches that snapshot, resolves its targets, builds the
+whole-workspace graph, and fully parses only the current note for authoritative outgoing links and
+citation sources. `document_catalogue_changed` and `workspace_changed` invalidate the snapshot;
+`document_changed` supplies the live current-note override, and `document_session_changed` yields
+back to the newly opened document. A change re-parses the current note and announces
+`note_index_changed` without rescanning the workspace. Unresolved wikilinks belong only in the
+Wikilinks view; the graph contains resolved direct links, including self-links and cycles.
+
+The Network graph status control always opens one large `FloatingSurface`: a Cytoscape 2D overlay of
+the whole workspace, with the current note emphasized, zoom/fit controls, title-plus-count hover
+text that never exposes a path, and node navigation through the session. The Wikilinks and
+Citations views live under `ui/right_sidebar/views/`; the latter lists only works the current note
+cites, formatted in the configured CSL style, and names cited keys the bibliography does not hold.
+
 Right-clicking a table cell opens the table's own menu; right-clicking elsewhere in the editor
 opens a native menu for clipboard actions, formatting, insertion, lists, table creation and
 session controls. Every item dispatches the same command id as its titlebar, keyboard or native
@@ -987,7 +1009,7 @@ test that sets the language and reads the sentence back, and by `check-locales.m
 `src-tauri/src` as well as the webview's tree so a message that uses a key counts as a use of it.
 **Every sentence the backend writes for the reader goes through them now** — the file tree's
 refusals, the export path's, the fonts', the versioning seam's, the settings guard's, the external
-programs' (`app.cannotRun`) and the bibliography's — 418 keys in each of the eight catalogues, and a
+programs' (`app.cannotRun`) and the bibliography's — 466 keys in each of the eight catalogues, and a
 new one is held by the catalogue check
 (used, and present everywhere) and by the unit test that sets a language and reads a sentence back. What
 stays English is what no reader meets: the **Tauri plugins' own** messages (not this app's to

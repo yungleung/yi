@@ -148,6 +148,24 @@ rejects('a range edit refuses reversed offsets', 'document:replaceRange', {
   to: 2,
   replacement: 'x'
 });
+check(
+  'a right-sidebar command accepts a named view or null',
+  parseCommandInput('view:showRightSidebar', { view: 'wikilinks' }),
+  { view: 'wikilinks' }
+);
+check(
+  'null closes the right sidebar',
+  parseCommandInput('view:showRightSidebar', { view: null }),
+  { view: null }
+);
+rejects('a right-sidebar command rejects an unknown view', 'view:showRightSidebar', {
+  view: 'graph'
+});
+check(
+  'the network graph command takes no input',
+  parseCommandInput('view:showNetworkGraph', null),
+  null
+);
 
 const incomplete = Object.entries(commandContracts).filter(
   ([, contract]) =>

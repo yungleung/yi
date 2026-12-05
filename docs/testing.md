@@ -160,6 +160,22 @@ skipped by `npm run probe:all`, and are run by name with `--with-workspace`. The
 README in that folder records what each file is for and its licence; `npm run
 fixtures` refreshes the copies from your own notes folder.
 
+The note-view probes use this folder for real resolution. Run
+`right-sidebar-wikilinks.js` and `network-graph.js` with `--with-workspace`;
+run `right-sidebar-citations.js` with `--with-workspace --fixture
+default-document.md`. The index-cost probe uses the same workspace and the
+323 KB note:
+
+```bash
+npm run probe -- --with-workspace --fixture \
+  "notes/Western Philosophy/Hannah Arendt/The Human Condition.md" \
+  test/probes/note-index-cost.js
+```
+
+Run `note-index-stale-load.js` with `--with-workspace`; it opens and restores
+the fixture config itself while proving an invalidation during a load cannot
+publish a stale graph.
+
 **The fixture is a test's, never the reader's.** The app you develop against is the maintainer's
 own: its config names their workspace, their bibliography and their layout, and its session holds
 the documents they had open. So a run that points it at this folder — or at a folder a probe made —

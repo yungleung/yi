@@ -19,7 +19,7 @@ import { plugins, type CiteInstance } from '@citation-js/core';
 import { readBibliography } from '../../api/bibliography';
 import { parseCitation, type CitationItem } from '../../citations/parse';
 import { loadCitationLibrary } from '../../citations/library';
-import { referenceIds } from './reference';
+import { citedReferenceReport, referenceIds, type CitedReferenceReport } from './reference';
 import { CITATION_CONFIG_CHANGED, configManager } from '../config_manager';
 import { eventManager } from '../events';
 
@@ -203,24 +203,7 @@ export class BibliographyManager {
   }
 
   private referenceUncached(value: string): string[] {
-    if (!bibliography) {
-      return [];
-    }
-    const ids = referenceIds(value, (id) => this.holds(id));
-    if (ids.length === 0) {
-      return [];
-    }
-    try {
-      // The same style and library the in-text formatting reads, so a key's reference and its
-      // citation in the sentence are two views of one answer.
-      return bibliography
-        .format('bibliography', { entry: ids, style: this.configuredStyle() })
-        .split('\n')
-        .map((entry) => entry.trim())
-        .filter((entry) => entry !== '');
-    } catch {
-      return [];
-    }
+    return this.formatBibliographyEntries(referenceIds(value, (id) => this.holds(id)));
   }
 
   /**
@@ -232,9 +215,6 @@ export class BibliographyManager {
    * by two different citations is one entry.
    */
   referenceList(values: string[]): string[] {
-    if (!bibliography) {
-      return [];
-    }
     const ids: string[] = [];
     for (const value of values) {
       for (const id of referenceIds(value, (candidate) => this.holds(candidate))) {
@@ -243,23 +223,51 @@ export class BibliographyManager {
         }
       }
     }
-    if (ids.length === 0) {
+    return this.formatBibliographyEntries(ids);
+  }
+
+  /**
+   * The reference entries for every work `sources` cite — one per key the library holds, in the
+   * style's own order — together with a report that also names the keys it does not hold. This is
+   * the cited-only list the right sidebar shows: only the current note's citations are formatted,
+   * unlike `referenceList` which feeds exports.
+   */
+  citedReferences(sources: readonly string[]): {
+    report: CitedReferenceReport;
+    entries: readonly string[];
+  } {
+    const report = citedReferenceReport(sources, (id) => this.holds(id));
+    return {
+      report,
+      entries: this.formatBibliographyEntries(report.held)
+    };
+  }
+
+  /** Whether the loaded library holds `id` — read off the same data `entries()` offers. */
+  private holds(id: string): boolean {
+    return this.entries().some((entry) => entry.key === id);
+  }
+
+  /**
+   * Formats `ids` as bibliography entries in the configured style — one trimmed, non-empty line per
+   * work, in the style's own order. Empty when there is nothing to show: no bibliography loaded,
+   * or no key the library holds.
+   */
+  private formatBibliographyEntries(ids: readonly string[]): string[] {
+    if (!bibliography || ids.length === 0) {
       return [];
     }
     try {
+      // The same style and library the in-text formatting reads, so a key's reference and its
+      // citation in the sentence are two views of one answer.
       return bibliography
-        .format('bibliography', { entry: ids, style: this.configuredStyle() })
+        .format('bibliography', { entry: [...ids], style: this.configuredStyle() })
         .split('\n')
         .map((entry) => entry.trim())
         .filter((entry) => entry !== '');
     } catch {
       return [];
     }
-  }
-
-  /** Whether the loaded library holds `id` — read off the same data `entries()` offers. */
-  private holds(id: string): boolean {
-    return this.entries().some((entry) => entry.key === id);
   }
 
   private formatUncached(value: string): string {

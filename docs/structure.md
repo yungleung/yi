@@ -55,6 +55,7 @@ anywhere in them.
 | `src/ui/toolbar/` | 9 | 515 | the title bar's feature-specific command-button families |
 | `src/ui/**` outside `markdown/` (the shell) | 145 | 14,452 | peer title/status/toolbar containers, sidebar, panels, prompts, settings, workspace, status items, version and find presentation |
 | `src/services/` | 33 | 3,865 | cross-cutting services beside the feature directories |
+| `src/services/note_index/` | 3 | 412 | live workspace snapshot, graph/link rules and the current note's full-parse facts |
 | `src/api/` | 9 | 766 | one file per backend seam (`invoke`, or a granted plugin) |
 | `src/citations/` | 3 | 237 | reading CSL: types, library loading and parsing |
 | the two entry points (`src/main.ts`, `src/settings.ts`) | 2 | 200 | the app window and the settings window |
@@ -65,6 +66,9 @@ anywhere in them.
 | `src-tauri/src/menu/` | 3 | 330 | menu construction, event mapping and installation façade |
 | `src-tauri/src/settings/` | 3 | 298 | configuration model, persistence and command façade |
 | `src-tauri/src/versioning/` | 5 | 1,076 | the git seam and writes, folder facts and version reads |
+| `src-tauri/src/note_index/` | 5 | 464 | cross-platform Markdown discovery, compact identity/link extraction and the snapshot command |
+| `src/ui/right_sidebar/` | 6 | 521 | the shell, navigation, commands, Wikilinks view and cited-only Citations view |
+| `src/ui/network_graph/` | 3 | 459 | the Cytoscape overlay, graph controls and shared icon |
 
 `src/ui/markdown/` is 239 of the 442 modules and 27,469 of the 48,325 lines: the editor is the app,
 and the rest of the tree is the window around it. Nothing under `src/` is dead weight except

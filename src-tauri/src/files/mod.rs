@@ -11,6 +11,7 @@ mod listing;
 mod names;
 
 pub use atomic::{write_atomically, write_bytes_atomically};
+pub(crate) use names::is_markdown;
 
 use names::entry_name;
 use std::fs;
