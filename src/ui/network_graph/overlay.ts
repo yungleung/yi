@@ -31,6 +31,7 @@ import {
   documentSession
 } from '../../services/session';
 import { FloatingSurface } from '../floating';
+import { srgbColor } from './colors';
 
 /** The theme colours the graph canvas reads. */
 interface ThemeColors {
@@ -44,10 +45,10 @@ function themeColors(): ThemeColors {
   const style = getComputedStyle(document.documentElement);
   const read = (name: string): string => style.getPropertyValue(name).trim();
   return {
-    base200: read('--color-base-200') || '#e5e7eb',
-    baseContent: read('--color-base-content') || '#1f2937',
-    primary: read('--color-primary') || '#4f46e5',
-    primaryContent: read('--color-primary-content') || '#ffffff'
+    base200: srgbColor(read('--color-base-200') || '#e5e7eb'),
+    baseContent: srgbColor(read('--color-base-content') || '#1f2937'),
+    primary: srgbColor(read('--color-primary') || '#4f46e5'),
+    primaryContent: srgbColor(read('--color-primary-content') || '#ffffff')
   };
 }
 

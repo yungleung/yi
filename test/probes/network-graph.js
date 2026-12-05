@@ -43,6 +43,39 @@
     return value;
   };
 
+  /** Convert the theme's OKLCH token to the RGB channels Cytoscape can render. */
+  const oklchChannels = (value) => {
+    const match = /^oklch\(\s*(-?[\d.]+)(%?)\s+(-?[\d.]+)\s+(-?[\d.]+)/.exec(value);
+    if (!match) return null;
+    const lightness = Number(match[1]) / (match[2] === '%' ? 100 : 1);
+    const chroma = Number(match[3]);
+    const hue = (Number(match[4]) * Math.PI) / 180;
+    const a = chroma * Math.cos(hue);
+    const b = chroma * Math.sin(hue);
+    const lPrime = lightness + 0.3963377774 * a + 0.2158037573 * b;
+    const mPrime = lightness - 0.1055613458 * a - 0.0638541728 * b;
+    const sPrime = lightness - 0.0894841775 * a - 1.291485548 * b;
+    const l = lPrime ** 3;
+    const m = mPrime ** 3;
+    const s = sPrime ** 3;
+    const linear = [
+      4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+      -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+      -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s
+    ];
+    return linear.map((channel) => {
+      const encoded =
+        channel <= 0.0031308
+          ? 12.92 * channel
+          : 1.055 * Math.pow(Math.max(channel, 0), 1 / 2.4) - 0.055;
+      return Math.round(Math.max(0, Math.min(1, encoded)) * 255);
+    });
+  };
+  const rgbChannels = (value) => {
+    const match = /^rgb\(\s*(\d+),\s*(\d+),\s*(\d+)/.exec(value);
+    return match ? match.slice(1, 4).map(Number) : null;
+  };
+
   const answerTheQuestion = () => {
     const prompt = document.querySelector('[data-prompt]');
     if (prompt && !prompt.classList.contains('hidden')) {
@@ -79,6 +112,8 @@
 
     await openPath(aPath);
     await waitFor(() => session.documentSession.current()?.path, (path) => path === aPath);
+    indexModule.noteIndex.invalidate();
+    await indexModule.noteIndex.ensure();
     await t.command('view:showNetworkGraph', null, 'toolbar');
     await waitFor(() => overlay()?.classList.contains('is-open'), Boolean);
 
@@ -108,6 +143,17 @@
 
     const cy = graphModule.networkGraphOverlay.core;
     check('the current node carries the emphasis class', cy.getElementById(aPath).hasClass('current'), true);
+    const ordinaryBackground = cy.getElementById(bPath).style('background-color');
+    const currentBackground = cy.getElementById(aPath).style('background-color');
+    const expectedPrimary = oklchChannels(
+      getComputedStyle(document.documentElement).getPropertyValue('--color-primary')
+    );
+    check(
+      'the current node uses the theme highlight color',
+      JSON.stringify(rgbChannels(currentBackground)) === JSON.stringify(expectedPrimary) &&
+        currentBackground !== ordinaryBackground,
+      true
+    );
 
     const initialZoom = zoom();
     overlay().querySelector('[data-graph-zoom-out]').click();
