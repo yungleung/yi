@@ -1,0 +1,1304 @@
+//! WebSocket server for real-time event streaming.
+//!
+//! This module provides a WebSocket server that enables real-time communication
+//! between the Tauri application and external MCP clients. It broadcasts events
+//! to all connected clients and can receive commands from them.
+
+use crate::commands::{self, resolve_window_with_context, ScriptExecutor, WindowContext};
+use crate::logging::{mcp_log_error, mcp_log_info};
+use crate::native_dialog::{
+    bounded_timeout, is_retryable_snapshot_error, no_dialog_error, snapshot_attempt_budget,
+    InteractRequest, NativeDialogAction, NativeDialogAutomation, SnapshotRequest,
+    MIN_SNAPSHOT_RETRY_BUDGET, TRAVERSAL_TIMEOUT_ERROR,
+};
+use crate::script_registry::{ScriptEntry, ScriptType, SharedScriptRegistry};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{self, Value};
+use std::net::SocketAddr;
+use std::time::Duration;
+use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{broadcast, mpsc};
+use tokio_tungstenite::{
+    accept_hdr_async,
+    tungstenite::{
+        handshake::server::{ErrorResponse, Request, Response},
+        http::{header::ORIGIN, StatusCode},
+        Error, Message,
+    },
+    WebSocketStream,
+};
+
+const LEGACY_ORIGIN_HEADER: &str = "sec-websocket-origin";
+
+/// WebSocket server for real-time event streaming to MCP clients.
+///
+/// The server listens on a specified port and accepts multiple concurrent
+/// WebSocket connections. It uses a broadcast channel to send events to all
+/// connected clients simultaneously.
+///
+/// # Architecture
+///
+/// - Binds to 0.0.0.0 by default (all interfaces) for remote device support
+/// - Runs on port 9223 by default (or next available in range 9223-9322)
+/// - Supports multiple concurrent client connections
+/// - Uses broadcast channels for event distribution
+/// - Handles client disconnections gracefully
+///
+/// # Examples
+///
+/// ```rust,ignore
+/// use tauri_plugin_mcp_bridge::websocket::WebSocketServer;
+///
+/// #[tokio::main]
+/// async fn main() {
+///     // Requires a Tauri AppHandle
+///     let (event_tx, _event_rx) = tokio::sync::broadcast::channel(100);
+///     let server = WebSocketServer::new(9223, "0.0.0.0", app_handle, event_tx);
+///
+///     tokio::spawn(async move {
+///         if let Err(e) = server.start().await {
+///             eprintln!("WebSocket error: {}", e);
+///         }
+///     });
+/// }
+/// ```
+pub struct WebSocketServer<R: Runtime> {
+    addr: SocketAddr,
+    event_tx: broadcast::Sender<String>,
+    app: AppHandle<R>,
+}
+
+impl<R: Runtime> WebSocketServer<R> {
+    /// Creates a new WebSocket server on the specified port and bind address.
+    ///
+    /// # Arguments
+    ///
+    /// * `port` - The port number to bind the server to (typically 9223)
+    /// * `bind_address` - The address to bind to (e.g., "0.0.0.0" or "127.0.0.1")
+    /// * `app` - The Tauri application handle
+    /// * `event_tx` - An external broadcast sender for distributing events
+    ///
+    /// # Returns
+    ///
+    /// The `WebSocketServer` instance
+    ///
+    /// # Examples
+    ///
+    /// ```rust,ignore
+    /// use tauri_plugin_mcp_bridge::websocket::WebSocketServer;
+    ///
+    /// let (event_tx, _event_rx) = tokio::sync::broadcast::channel(100);
+    /// let server = WebSocketServer::new(9223, "0.0.0.0", app_handle, event_tx);
+    /// ```
+    pub fn new(
+        port: u16,
+        bind_address: &str,
+        app: AppHandle<R>,
+        event_tx: broadcast::Sender<String>,
+    ) -> Self {
+        let addr: SocketAddr = format!("{bind_address}:{port}").parse().unwrap();
+
+        Self {
+            addr,
+            event_tx,
+            app,
+        }
+    }
+
+    /// Starts the WebSocket server and begins accepting connections.
+    ///
+    /// This method runs indefinitely, accepting new WebSocket connections and
+    /// spawning a handler task for each client. It should be run in a background
+    /// task using `tokio::spawn`.
+    ///
+    /// # Returns
+    ///
+    /// * `Ok(())` - Never returns normally (runs until error)
+    /// * `Err(Box<dyn std::error::Error>)` - If the server fails to bind or accept connections
+    ///
+    /// # Examples
+    ///
+    /// ```rust,ignore
+    /// use tauri_plugin_mcp_bridge::websocket::WebSocketServer;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     // Requires a Tauri AppHandle
+    ///     let (server, _rx) = WebSocketServer::new(9223, "0.0.0.0", app_handle);
+    ///
+    ///     tokio::spawn(async move {
+    ///         if let Err(e) = server.start().await {
+    ///             eprintln!("WebSocket server error: {}", e);
+    ///         }
+    ///     });
+    /// }
+    /// ```
+    pub async fn start(self) -> Result<(), Box<dyn std::error::Error>> {
+        let listener = TcpListener::bind(&self.addr).await?;
+        mcp_log_info(
+            "WS_SERVER",
+            &format!("WebSocket server listening on: {}", self.addr),
+        );
+
+        loop {
+            let (stream, _) = listener.accept().await?;
+            let event_tx = self.event_tx.clone();
+            let app = self.app.clone();
+
+            tokio::spawn(async move {
+                if let Err(e) = handle_connection(stream, event_tx, app).await {
+                    mcp_log_error("WS_SERVER", &format!("WebSocket connection error: {e}"));
+                }
+            });
+        }
+    }
+
+    /// Broadcasts a message to all connected WebSocket clients.
+    ///
+    /// Sends the message through the broadcast channel to all active client
+    /// connections. If no clients are connected, the message is dropped.
+    ///
+    /// # Arguments
+    ///
+    /// * `message` - The message string to broadcast
+    ///
+    /// # Examples
+    ///
+    /// ```rust,ignore
+    /// use tauri_plugin_mcp_bridge::websocket::WebSocketServer;
+    ///
+    /// // Requires a Tauri AppHandle
+    /// let (server, _rx) = WebSocketServer::new(9223, "0.0.0.0", app_handle);
+    /// server.broadcast("Hello, clients!");
+    /// ```
+    pub fn broadcast(&self, message: &str) {
+        let _ = self.event_tx.send(message.to_string());
+    }
+}
+
+/// Helper to create a success response JSON.
+fn success_response(id: &str, data: impl serde::Serialize) -> Value {
+    serde_json::json!({
+        "id": id,
+        "success": true,
+        "data": data
+    })
+}
+
+/// Helper to create an error response JSON.
+fn error_response(id: &str, error: impl std::fmt::Display) -> Value {
+    serde_json::json!({
+        "id": id,
+        "success": false,
+        "error": error.to_string()
+    })
+}
+
+/// Handles the invoke_tauri command which proxies Tauri IPC commands.
+async fn handle_invoke_tauri<R: Runtime>(app: &AppHandle<R>, id: &str, args: &Value) -> Value {
+    let Some(tauri_cmd) = args.get("command").and_then(|v| v.as_str()) else {
+        return error_response(id, "Missing command in args");
+    };
+
+    let window_label = args
+        .get("args")
+        .and_then(|a| a.get("windowLabel"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    match tauri_cmd {
+        "plugin:mcp-bridge|get_window_info" => match commands::resolve_window(app, window_label) {
+            Ok(window) => match commands::get_window_info(window).await {
+                Ok(data) => success_response(id, data),
+                Err(e) => error_response(id, e),
+            },
+            Err(e) => error_response(id, e),
+        },
+        "plugin:mcp-bridge|get_backend_state" => {
+            match commands::get_backend_state(app.clone()).await {
+                Ok(data) => success_response(id, data),
+                Err(e) => error_response(id, e),
+            }
+        }
+        "plugin:mcp-bridge|start_ipc_monitor" => {
+            let Some(window) = app.webview_windows().values().next().cloned() else {
+                return error_response(id, "No window available");
+            };
+            match commands::start_ipc_monitor(window, app.state()).await {
+                Ok(data) => success_response(id, data),
+                Err(e) => error_response(id, e),
+            }
+        }
+        "plugin:mcp-bridge|stop_ipc_monitor" => {
+            let Some(window) = app.webview_windows().values().next().cloned() else {
+                return error_response(id, "No window available");
+            };
+            match commands::stop_ipc_monitor(window, app.state()).await {
+                Ok(data) => success_response(id, data),
+                Err(e) => error_response(id, e),
+            }
+        }
+        "plugin:mcp-bridge|get_ipc_events" => match commands::get_ipc_events(app.state()).await {
+            Ok(data) => success_response(id, data),
+            Err(e) => error_response(id, e),
+        },
+        "plugin:mcp-bridge|emit_event" => {
+            let Some(event_name) = args
+                .get("args")
+                .and_then(|a| a.get("eventName"))
+                .and_then(|v| v.as_str())
+            else {
+                return error_response(id, "Missing eventName in args");
+            };
+            let payload = args
+                .get("args")
+                .and_then(|a| a.get("payload"))
+                .cloned()
+                .unwrap_or(serde_json::json!(null));
+            match commands::emit_event(app.clone(), event_name.to_string(), payload).await {
+                Ok(data) => success_response(id, data),
+                Err(e) => error_response(id, e),
+            }
+        }
+        _ => error_response(id, format!("Unsupported Tauri command: {tauri_cmd}")),
+    }
+}
+
+/// Handles the list_windows command.
+async fn handle_list_windows<R: Runtime>(app: &AppHandle<R>, id: &str) -> Value {
+    match commands::list_windows(app.clone()).await {
+        Ok(data) => success_response(id, data),
+        Err(e) => error_response(id, e),
+    }
+}
+
+/// Handles the get_window_info command.
+async fn handle_get_window_info<R: Runtime>(
+    app: &AppHandle<R>,
+    id: &str,
+    command: &Value,
+) -> Value {
+    let window_id = command
+        .get("args")
+        .and_then(|a| a.get("windowId"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    match commands::resolve_window(app, window_id) {
+        Ok(window) => match commands::get_window_info(window).await {
+            Ok(data) => success_response(id, data),
+            Err(e) => error_response(id, e),
+        },
+        Err(e) => error_response(id, e),
+    }
+}
+
+/// Handles the execute_js command.
+async fn handle_execute_js<R: Runtime>(app: &AppHandle<R>, id: &str, args: &Value) -> Value {
+    let Some(script) = args.get("script").and_then(|v| v.as_str()) else {
+        return error_response(id, "Missing script argument");
+    };
+
+    let window_label = args
+        .get("windowLabel")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    match resolve_window_with_context(app, window_label) {
+        Ok(resolved) => {
+            let executor_state: tauri::State<'_, ScriptExecutor> = app.state();
+            match commands::execute_js(resolved.window.clone(), script.to_string(), executor_state)
+                .await
+            {
+                Ok(result) => serde_json::json!({
+                    "id": id,
+                    "success": result.get("success").and_then(|v| v.as_bool()).unwrap_or(true),
+                    "data": result.get("data").cloned(),
+                    "error": result.get("error").and_then(|v| v.as_str()),
+                    "windowContext": resolved.context
+                }),
+                Err(e) => serde_json::json!({
+                    "id": id,
+                    "success": false,
+                    "error": e,
+                    "windowContext": resolved.context
+                }),
+            }
+        }
+        Err(e) => error_response(id, e),
+    }
+}
+
+/// Handles the capture_native_screenshot command.
+async fn handle_capture_screenshot<R: Runtime>(
+    app: &AppHandle<R>,
+    id: &str,
+    args: Option<&Value>,
+) -> Value {
+    let format = args
+        .and_then(|a| a.get("format"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let quality = args
+        .and_then(|a| a.get("quality"))
+        .and_then(|v| v.as_u64())
+        .map(|q| q as u8);
+    let max_width = args
+        .and_then(|a| a.get("maxWidth"))
+        .and_then(|v| v.as_u64())
+        .map(|w| w as u32);
+    let window_label = args
+        .and_then(|a| a.get("windowLabel"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    match resolve_window_with_context(app, window_label) {
+        Ok(resolved) => {
+            match commands::capture_native_screenshot(resolved.window, format, quality, max_width)
+                .await
+            {
+                Ok(data_url) => serde_json::json!({
+                    "id": id,
+                    "success": true,
+                    "data": data_url,
+                    "windowContext": resolved.context
+                }),
+                Err(e) => serde_json::json!({
+                    "id": id,
+                    "success": false,
+                    "error": e,
+                    "windowContext": resolved.context
+                }),
+            }
+        }
+        Err(e) => error_response(id, e),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn native_owner_handle<R: Runtime>(window: &WebviewWindow<R>) -> Result<usize, String> {
+    window
+        .hwnd()
+        .map(|hwnd| hwnd.0 as usize)
+        .map_err(|_| "Failed to resolve the targeted Tauri window handle".to_string())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn native_owner_handle<R: Runtime>(_window: &WebviewWindow<R>) -> Result<usize, String> {
+    Ok(0)
+}
+
+/// Upper bound for reading the WebView2 process identities on the main thread.
+#[cfg(target_os = "windows")]
+const WEBVIEW_PROCESS_ID_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// WebView2 processes of the targeted window that may own native dialogs.
+#[derive(Debug, Default)]
+struct NativeWebviewProcesses {
+    browser: Option<u32>,
+    utilities: Vec<u32>,
+}
+
+/// Returns the WebView2 processes of the targeted window that may create
+/// native dialogs.
+///
+/// WebView2 does not show `<input type="file">` pickers from the Tauri host
+/// process. Depending on the runtime version they come from the browser process
+/// or from one of its utility processes. Both are read from the targeted
+/// window's own WebView2 instance: `ICoreWebView2::BrowserProcessId` and
+/// `ICoreWebView2Environment8::GetProcessInfos` filtered to
+/// `COREWEBVIEW2_PROCESS_KIND_UTILITY`. Each utility candidate is then
+/// confirmed through the operating system: its direct parent must be that
+/// browser process. Lookup failures, a timeout, an unknown browser process or
+/// an oversized process list authorize no utility process; an unknown browser
+/// process restricts automation to host-process dialogs.
+#[cfg(target_os = "windows")]
+async fn native_webview_processes<R: Runtime>(window: &WebviewWindow<R>) -> NativeWebviewProcesses {
+    use crate::native_dialog::{
+        process_parent_ids, verified_utility_children, MAX_WEBVIEW_PROCESS_INFOS,
+    };
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Environment8, COREWEBVIEW2_PROCESS_KIND, COREWEBVIEW2_PROCESS_KIND_UTILITY,
+    };
+    use windows_core::Interface;
+
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let scheduled = window.with_webview(move |webview| {
+        let browser = unsafe {
+            webview.controller().CoreWebView2().ok().and_then(|core| {
+                let mut process_id = 0u32;
+                core.BrowserProcessId(&mut process_id)
+                    .ok()
+                    .map(|_| process_id)
+            })
+        }
+        .filter(|process_id| *process_id != 0);
+
+        let mut candidates = Vec::new();
+        if browser.is_some() {
+            if let Ok(environment) = webview.environment().cast::<ICoreWebView2Environment8>() {
+                if let Ok(infos) = unsafe { environment.GetProcessInfos() } {
+                    let mut count = 0u32;
+                    let listed = unsafe { infos.Count(&mut count) }.is_ok()
+                        && count as usize <= MAX_WEBVIEW_PROCESS_INFOS;
+                    for index in 0..if listed { count } else { 0 } {
+                        let Ok(info) = (unsafe { infos.GetValueAtIndex(index) }) else {
+                            continue;
+                        };
+                        let mut kind = COREWEBVIEW2_PROCESS_KIND::default();
+                        let mut process_id = 0i32;
+                        if unsafe { info.Kind(&mut kind) }.is_ok()
+                            && kind == COREWEBVIEW2_PROCESS_KIND_UTILITY
+                            && unsafe { info.ProcessId(&mut process_id) }.is_ok()
+                        {
+                            if let Ok(process_id) = u32::try_from(process_id) {
+                                candidates.push(process_id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let _ = sender.send((browser, candidates));
+    });
+    if scheduled.is_err() {
+        return NativeWebviewProcesses::default();
+    }
+    let Ok(Ok((browser, candidates))) =
+        tokio::time::timeout(WEBVIEW_PROCESS_ID_TIMEOUT, receiver).await
+    else {
+        return NativeWebviewProcesses::default();
+    };
+    if candidates.is_empty() {
+        return NativeWebviewProcesses {
+            browser,
+            utilities: Vec::new(),
+        };
+    }
+
+    let parents = tokio::task::spawn_blocking(process_parent_ids)
+        .await
+        .ok()
+        .flatten();
+    let utilities = match parents {
+        Some(parents) => verified_utility_children(browser, &candidates, |process_id| {
+            parents.get(&process_id).copied()
+        }),
+        None => Vec::new(),
+    };
+    NativeWebviewProcesses { browser, utilities }
+}
+
+#[cfg(not(target_os = "windows"))]
+async fn native_webview_processes<R: Runtime>(
+    _window: &WebviewWindow<R>,
+) -> NativeWebviewProcesses {
+    NativeWebviewProcesses::default()
+}
+
+fn native_dialog_timeout(args: &Value) -> Duration {
+    let requested = args
+        .get("timeoutMs")
+        .and_then(|value| value.as_u64())
+        .unwrap_or(2_000)
+        .max(100);
+    bounded_timeout(Duration::from_millis(requested))
+}
+
+/// Handles bounded native dialog discovery on the dedicated UI Automation thread.
+async fn handle_native_dialog_snapshot<R: Runtime>(
+    app: &AppHandle<R>,
+    id: &str,
+    args: &Value,
+) -> Value {
+    let Some(scope_id) = args.get("scopeId").and_then(|value| value.as_str()) else {
+        return error_response(id, "Missing native dialog session scope");
+    };
+    let window_label = args
+        .get("windowLabel")
+        .and_then(|value| value.as_str())
+        .map(str::to_string);
+    let resolved = match resolve_window_with_context(app, window_label) {
+        Ok(resolved) => resolved,
+        Err(error) => return error_response(id, error),
+    };
+    let owner_window = match native_owner_handle(&resolved.window) {
+        Ok(owner_window) => owner_window,
+        Err(error) => return error_response(id, error),
+    };
+    let context = resolved.context;
+    let automation = app.state::<NativeDialogAutomation>().inner().clone();
+    let min_owner_depth = args
+        .get("minOwnerDepth")
+        .and_then(|value| value.as_u64())
+        .unwrap_or(1)
+        .clamp(1, 8) as usize;
+    let timeout = native_dialog_timeout(args);
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut first_attempt = true;
+
+    // The WebView2 utility process that hosts a file picker can start after the
+    // first process read, so identities are re-read before every bounded
+    // attempt. All attempts share the caller's original deadline.
+    let outcome = loop {
+        let webview_processes = native_webview_processes(&resolved.window).await;
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let Some(attempt_timeout) = snapshot_attempt_budget(remaining, first_attempt) else {
+            break Err(no_dialog_error(timeout));
+        };
+        first_attempt = false;
+        let request = SnapshotRequest {
+            process_id: std::process::id(),
+            webview_process_id: webview_processes.browser,
+            webview_utility_process_ids: webview_processes.utilities,
+            owner_window,
+            scope_id: scope_id.to_string(),
+            min_owner_depth,
+            timeout: attempt_timeout,
+        };
+        let worker = automation.clone();
+        match tokio::task::spawn_blocking(move || worker.snapshot(request)).await {
+            Ok(Ok(snapshot)) => break Ok(snapshot),
+            Ok(Err(error)) if is_retryable_snapshot_error(&error) => {
+                if deadline.saturating_duration_since(tokio::time::Instant::now())
+                    < MIN_SNAPSHOT_RETRY_BUDGET
+                {
+                    break Err(if error == TRAVERSAL_TIMEOUT_ERROR {
+                        error
+                    } else {
+                        no_dialog_error(timeout)
+                    });
+                }
+            }
+            Ok(Err(error)) => break Err(error),
+            Err(_) => return error_response(id, "Native dialog automation worker failed"),
+        }
+    };
+
+    match outcome {
+        Ok(snapshot) => serde_json::json!({
+            "id": id,
+            "success": true,
+            "data": snapshot,
+            "windowContext": context
+        }),
+        Err(error) => serde_json::json!({
+            "id": id,
+            "success": false,
+            "error": error,
+            "windowContext": context
+        }),
+    }
+}
+
+/// Handles semantic UI Automation patterns for a previously discovered element.
+async fn handle_native_dialog_interact<R: Runtime>(
+    app: &AppHandle<R>,
+    id: &str,
+    args: &Value,
+) -> Value {
+    let Some(scope_id) = args.get("scopeId").and_then(|value| value.as_str()) else {
+        return error_response(id, "Missing native dialog session scope");
+    };
+    let Some(element_ref) = args.get("elementRef").and_then(|value| value.as_str()) else {
+        return error_response(id, "Missing native dialog elementRef");
+    };
+    let Some(action_name) = args.get("action").and_then(|value| value.as_str()) else {
+        return error_response(id, "Missing native dialog action");
+    };
+    let action = match NativeDialogAction::parse(action_name) {
+        Ok(action) => action,
+        Err(error) => return error_response(id, error),
+    };
+    let paths = match args.get("paths") {
+        None => None,
+        Some(Value::Array(values)) if values.iter().all(Value::is_string) => Some(
+            values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
+        ),
+        Some(_) => return error_response(id, "Native dialog paths must be an array of strings"),
+    };
+    let window_label = args
+        .get("windowLabel")
+        .and_then(|value| value.as_str())
+        .map(str::to_string);
+    let resolved = match resolve_window_with_context(app, window_label) {
+        Ok(resolved) => resolved,
+        Err(error) => return error_response(id, error),
+    };
+    let owner_window = match native_owner_handle(&resolved.window) {
+        Ok(owner_window) => owner_window,
+        Err(error) => return error_response(id, error),
+    };
+    let webview_processes = native_webview_processes(&resolved.window).await;
+    let context = resolved.context;
+    let automation = app.state::<NativeDialogAutomation>().inner().clone();
+    let request = InteractRequest {
+        process_id: std::process::id(),
+        webview_process_id: webview_processes.browser,
+        webview_utility_process_ids: webview_processes.utilities,
+        owner_window,
+        scope_id: scope_id.to_string(),
+        element_ref: element_ref.to_string(),
+        action,
+        value: args
+            .get("value")
+            .and_then(|value| value.as_str())
+            .map(str::to_string),
+        paths,
+        timeout: native_dialog_timeout(args),
+    };
+
+    match tokio::task::spawn_blocking(move || automation.interact(request)).await {
+        Ok(Ok(result)) => serde_json::json!({
+            "id": id,
+            "success": true,
+            "data": result,
+            "windowContext": context
+        }),
+        Ok(Err(error)) => serde_json::json!({
+            "id": id,
+            "success": false,
+            "error": error,
+            "windowContext": context
+        }),
+        Err(_) => error_response(id, "Native dialog automation worker failed"),
+    }
+}
+
+/// Handles the resize_window command.
+async fn handle_resize_window<R: Runtime>(app: &AppHandle<R>, id: &str, args: &Value) -> Value {
+    let width = args.get("width").and_then(|v| v.as_u64()).map(|w| w as u32);
+    let height = args
+        .get("height")
+        .and_then(|v| v.as_u64())
+        .map(|h| h as u32);
+    let window_id = args
+        .get("windowId")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let logical = args
+        .get("logical")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+
+    let (Some(w), Some(h)) = (width, height) else {
+        return error_response(id, "Missing width or height argument");
+    };
+
+    let params = commands::ResizeWindowParams {
+        width: w,
+        height: h,
+        window_id,
+        logical,
+    };
+
+    match commands::resize_window(app.clone(), params).await {
+        Ok(result) => serde_json::json!({
+            "id": id,
+            "success": result.success,
+            "data": result,
+            "error": result.error
+        }),
+        Err(e) => error_response(id, e),
+    }
+}
+
+/// Handles the register_script command.
+fn handle_register_script<R: Runtime>(app: &AppHandle<R>, id: &str, args: &Value) -> Value {
+    let script_id = args.get("id").and_then(|v| v.as_str());
+    let script_type_str = args.get("type").and_then(|v| v.as_str());
+    let content = args.get("content").and_then(|v| v.as_str());
+
+    let (Some(id_str), Some(type_str), Some(content_str)) = (script_id, script_type_str, content)
+    else {
+        return error_response(id, "Missing required args: id, type, content");
+    };
+
+    let script_type = match type_str {
+        "url" => ScriptType::Url,
+        _ => ScriptType::Inline,
+    };
+
+    let entry = ScriptEntry {
+        id: id_str.to_string(),
+        script_type,
+        content: content_str.to_string(),
+    };
+
+    let registry: tauri::State<'_, SharedScriptRegistry> = app.state();
+    {
+        let mut reg = registry.lock().unwrap();
+        reg.add(entry.clone());
+    }
+
+    let window_label = args
+        .get("windowLabel")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    match inject_script_to_webview(app, &entry, window_label) {
+        Ok(result) => serde_json::json!({
+            "id": id,
+            "success": true,
+            "data": { "registered": true, "scriptId": id_str },
+            "windowContext": {
+                "windowLabel": result.window_context.window_label,
+                "totalWindows": result.window_context.total_windows,
+                "warning": result.window_context.warning
+            }
+        }),
+        Err(e) => error_response(id, e),
+    }
+}
+
+/// Handles the remove_script command.
+fn handle_remove_script<R: Runtime>(app: &AppHandle<R>, id: &str, args: &Value) -> Value {
+    let Some(script_id) = args.get("id").and_then(|v| v.as_str()) else {
+        return error_response(id, "Missing script id");
+    };
+
+    let registry: tauri::State<'_, SharedScriptRegistry> = app.state();
+    let removed = {
+        let mut reg = registry.lock().unwrap();
+        reg.remove(script_id).is_some()
+    };
+
+    let window_label = args
+        .get("windowLabel")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    match remove_script_from_webview(app, script_id, window_label) {
+        Ok(result) => serde_json::json!({
+            "id": id,
+            "success": true,
+            "data": { "removed": removed, "scriptId": script_id },
+            "windowContext": {
+                "windowLabel": result.window_context.window_label,
+                "totalWindows": result.window_context.total_windows,
+                "warning": result.window_context.warning
+            }
+        }),
+        Err(e) => {
+            eprintln!("Failed to remove script from DOM: {e}");
+            serde_json::json!({
+                "id": id,
+                "success": true,
+                "data": { "removed": removed, "scriptId": script_id },
+                "error": format!("Script removed from registry but DOM removal failed: {e}")
+            })
+        }
+    }
+}
+
+/// Handles the clear_scripts command.
+fn handle_clear_scripts<R: Runtime>(app: &AppHandle<R>, id: &str, command: &Value) -> Value {
+    let registry: tauri::State<'_, SharedScriptRegistry> = app.state();
+    let count = {
+        let mut reg = registry.lock().unwrap();
+        let count = reg.len();
+        reg.clear();
+        count
+    };
+
+    let window_label = command
+        .get("args")
+        .and_then(|a| a.get("windowLabel"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    match clear_scripts_from_webview(app, window_label) {
+        Ok(result) => serde_json::json!({
+            "id": id,
+            "success": true,
+            "data": { "cleared": count },
+            "windowContext": {
+                "windowLabel": result.window_context.window_label,
+                "totalWindows": result.window_context.total_windows,
+                "warning": result.window_context.warning
+            }
+        }),
+        Err(e) => {
+            eprintln!("Failed to clear scripts from DOM: {e}");
+            serde_json::json!({
+                "id": id,
+                "success": true,
+                "data": { "cleared": count },
+                "error": format!("Scripts cleared from registry but DOM clear failed: {e}")
+            })
+        }
+    }
+}
+
+/// Handles the get_scripts command.
+fn handle_get_scripts<R: Runtime>(app: &AppHandle<R>, id: &str) -> Value {
+    let registry: tauri::State<'_, SharedScriptRegistry> = app.state();
+    let scripts: Vec<Value> = {
+        let reg = registry.lock().unwrap();
+        reg.get_all()
+            .iter()
+            .map(|entry| {
+                serde_json::json!({
+                    "id": entry.id,
+                    "type": match entry.script_type {
+                        ScriptType::Inline => "inline",
+                        ScriptType::Url => "url",
+                    },
+                    "content": entry.content
+                })
+            })
+            .collect()
+    };
+
+    serde_json::json!({
+        "id": id,
+        "success": true,
+        "data": { "scripts": scripts }
+    })
+}
+
+/// Dispatches a WebSocket command to the appropriate handler.
+async fn dispatch_command<R: Runtime>(app: &AppHandle<R>, command: &Value) -> Value {
+    let id = command.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    let cmd_name = command
+        .get("command")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown");
+    let args = command.get("args");
+
+    match cmd_name {
+        "invoke_tauri" => {
+            if let Some(args) = args {
+                handle_invoke_tauri(app, id, args).await
+            } else {
+                error_response(id, "Missing args for invoke_tauri")
+            }
+        }
+        "list_windows" => handle_list_windows(app, id).await,
+        "get_window_info" => handle_get_window_info(app, id, command).await,
+        "execute_js" => {
+            if let Some(args) = args {
+                handle_execute_js(app, id, args).await
+            } else {
+                error_response(id, "Missing args")
+            }
+        }
+        "capture_native_screenshot" => handle_capture_screenshot(app, id, args).await,
+        "native_dialog_snapshot" => {
+            if let Some(args) = args {
+                handle_native_dialog_snapshot(app, id, args).await
+            } else {
+                error_response(id, "Missing args for native_dialog_snapshot")
+            }
+        }
+        "native_dialog_interact" => {
+            if let Some(args) = args {
+                handle_native_dialog_interact(app, id, args).await
+            } else {
+                error_response(id, "Missing args for native_dialog_interact")
+            }
+        }
+        "resize_window" => {
+            if let Some(args) = args {
+                handle_resize_window(app, id, args).await
+            } else {
+                error_response(id, "Missing args for resize_window")
+            }
+        }
+        "register_script" => {
+            if let Some(args) = args {
+                handle_register_script(app, id, args)
+            } else {
+                error_response(id, "Missing args for register_script")
+            }
+        }
+        "remove_script" => {
+            if let Some(args) = args {
+                handle_remove_script(app, id, args)
+            } else {
+                error_response(id, "Missing args for remove_script")
+            }
+        }
+        "clear_scripts" => handle_clear_scripts(app, id, command),
+        "get_scripts" => handle_get_scripts(app, id),
+        _ => error_response(id, format!("Unknown command: {cmd_name}")),
+    }
+}
+
+/// True for the benign "client went away mid-handshake" errors: a TCP connection that never
+/// completes the WebSocket upgrade. These are routine (port scanners, health checks, reconnecting
+/// clients) and not worth surfacing as connection errors.
+fn is_benign_handshake_error(err: &tokio_tungstenite::tungstenite::Error) -> bool {
+    use std::io::ErrorKind;
+    use tokio_tungstenite::tungstenite::{error::ProtocolError, Error};
+
+    match err {
+        Error::ConnectionClosed | Error::AlreadyClosed => true,
+        Error::Protocol(ProtocolError::HandshakeIncomplete) => true,
+        Error::Io(io_err) => matches!(
+            io_err.kind(),
+            ErrorKind::ConnectionReset | ErrorKind::UnexpectedEof | ErrorKind::BrokenPipe
+        ),
+        _ => false,
+    }
+}
+
+/// Rejects WebSocket handshakes initiated by browser contexts.
+///
+/// RFC 6455 browsers send `Origin`; older protocol drafts used
+/// `Sec-WebSocket-Origin`. Header names are matched case-insensitively.
+// The return type is required by tungstenite's handshake callback API.
+#[allow(clippy::result_large_err)]
+fn validate_origin(request: &Request, response: Response) -> Result<Response, ErrorResponse> {
+    let headers = request.headers();
+
+    if !headers.contains_key(ORIGIN) && !headers.contains_key(LEGACY_ORIGIN_HEADER) {
+        return Ok(response);
+    }
+
+    let mut forbidden = ErrorResponse::new(None);
+
+    *forbidden.status_mut() = StatusCode::FORBIDDEN;
+    Err(forbidden)
+}
+
+async fn accept_connection(stream: TcpStream) -> Result<WebSocketStream<TcpStream>, Error> {
+    accept_hdr_async(stream, validate_origin).await
+}
+
+/// Handles a single WebSocket client connection.
+///
+/// This function manages the lifecycle of a WebSocket connection, including:
+/// - Upgrading the TCP stream to WebSocket
+/// - Forwarding broadcast events to the client
+/// - Receiving and processing messages from the client (request/response)
+/// - Handling disconnections and errors
+///
+/// # Arguments
+///
+/// * `stream` - The TCP stream for the client connection
+/// * `event_tx` - Broadcast sender for distributing events
+///
+/// # Returns
+///
+/// * `Ok(())` - When the connection closes normally
+/// * `Err(Box<dyn std::error::Error>)` - If an error occurs during communication
+async fn handle_connection<R: Runtime>(
+    stream: TcpStream,
+    event_tx: broadcast::Sender<String>,
+    app: AppHandle<R>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let ws_stream = match accept_connection(stream).await {
+        Ok(ws_stream) => ws_stream,
+        // A client that opens the TCP connection but drops before completing the WebSocket
+        // upgrade (port probes, health checks, browsers/agents reconnecting) surfaces here as a
+        // benign handshake/connection error, e.g. "Handshake not finished". Swallow those so
+        // they don't spam the connection-error log; propagate anything genuinely unexpected.
+        Err(e) if is_benign_handshake_error(&e) => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let (mut ws_sender, mut ws_receiver) = ws_stream.split();
+    let mut event_rx = event_tx.subscribe();
+
+    let (response_tx, mut response_rx) = mpsc::unbounded_channel::<String>();
+
+    let send_task = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                Ok(msg) = event_rx.recv() => {
+                    if let Err(e) = ws_sender.send(Message::Text(msg.into())).await {
+                        eprintln!("Failed to send broadcast: {e}");
+                        break;
+                    }
+                }
+                Some(response) = response_rx.recv() => {
+                    if let Err(e) = ws_sender.send(Message::Text(response.into())).await {
+                        eprintln!("Failed to send response: {e}");
+                        break;
+                    }
+                }
+                else => break,
+            }
+        }
+    });
+
+    while let Some(msg) = ws_receiver.next().await {
+        match msg {
+            Ok(Message::Text(text)) => {
+                if let Ok(command) = serde_json::from_str::<Value>(&text) {
+                    let response = dispatch_command(&app, &command).await;
+                    let _ = response_tx.send(response.to_string());
+                } else {
+                    // Command payloads can contain paths and other private data.
+                    // Never include them in plugin logs.
+                    eprintln!("Failed to parse WebSocket command");
+                }
+            }
+            Ok(Message::Close(_)) => {
+                println!("Client disconnected");
+                break;
+            }
+            Err(e) => {
+                eprintln!("WebSocket error: {e}");
+                break;
+            }
+            _ => {}
+        }
+    }
+
+    send_task.abort();
+    Ok(())
+}
+
+/// Result of a script operation with window context.
+struct ScriptOperationResult {
+    window_context: WindowContext,
+}
+
+/// Injects a script into a specific webview window.
+fn inject_script_to_window<R: Runtime>(
+    window: &WebviewWindow<R>,
+    entry: &ScriptEntry,
+) -> Result<(), String> {
+    let script = match entry.script_type {
+        ScriptType::Inline => format!(
+            r#"
+            (function() {{
+                var existing = document.querySelector('script[data-mcp-script-id="{}"]');
+                if (existing) {{
+                    existing.remove();
+                }}
+                var script = document.createElement('script');
+                script.setAttribute('data-mcp-script-id', '{}');
+                script.textContent = {};
+                document.head.appendChild(script);
+            }})();
+            "#,
+            entry.id,
+            entry.id,
+            serde_json::to_string(&entry.content).unwrap_or_else(|_| "''".to_string())
+        ),
+        ScriptType::Url => format!(
+            r#"
+            (function() {{
+                var existing = document.querySelector('script[data-mcp-script-id="{}"]');
+                if (existing) {{
+                    existing.remove();
+                }}
+                var script = document.createElement('script');
+                script.setAttribute('data-mcp-script-id', '{}');
+                script.src = {};
+                script.async = true;
+                document.head.appendChild(script);
+            }})();
+            "#,
+            entry.id,
+            entry.id,
+            serde_json::to_string(&entry.content).unwrap_or_else(|_| "''".to_string())
+        ),
+    };
+
+    window
+        .eval(&script)
+        .map_err(|e| format!("Failed to inject script: {e}"))
+}
+
+/// Injects a script into the webview DOM.
+/// If a script with the same ID already exists, it is removed first.
+/// Returns window context for the response.
+fn inject_script_to_webview<R: Runtime>(
+    app: &AppHandle<R>,
+    entry: &ScriptEntry,
+    window_label: Option<String>,
+) -> Result<ScriptOperationResult, String> {
+    let resolved = resolve_window_with_context(app, window_label)?;
+
+    inject_script_to_window(&resolved.window, entry)?;
+
+    Ok(ScriptOperationResult {
+        window_context: resolved.context,
+    })
+}
+
+/// Removes a script from a specific window's DOM.
+fn remove_script_from_window<R: Runtime>(
+    window: &WebviewWindow<R>,
+    script_id: &str,
+) -> Result<(), String> {
+    let script = format!(
+        r#"
+        (function() {{
+            var script = document.querySelector('script[data-mcp-script-id="{script_id}"]');
+            if (script) {{
+                script.remove();
+            }}
+        }})();
+        "#
+    );
+
+    window
+        .eval(&script)
+        .map_err(|e| format!("Failed to remove script: {e}"))
+}
+
+/// Removes a script from the webview DOM by ID.
+/// Returns window context for the response.
+fn remove_script_from_webview<R: Runtime>(
+    app: &AppHandle<R>,
+    script_id: &str,
+    window_label: Option<String>,
+) -> Result<ScriptOperationResult, String> {
+    let resolved = resolve_window_with_context(app, window_label)?;
+
+    remove_script_from_window(&resolved.window, script_id)?;
+
+    Ok(ScriptOperationResult {
+        window_context: resolved.context,
+    })
+}
+
+/// Clears all MCP-managed scripts from a specific window's DOM.
+fn clear_scripts_from_window<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
+    let script = r#"
+        (function() {
+            var scripts = document.querySelectorAll('script[data-mcp-script-id]');
+            scripts.forEach(function(s) { s.remove(); });
+        })();
+    "#;
+
+    window
+        .eval(script)
+        .map_err(|e| format!("Failed to clear scripts: {e}"))
+}
+
+/// Clears all MCP-managed scripts from the webview DOM.
+/// Returns window context for the response.
+fn clear_scripts_from_webview<R: Runtime>(
+    app: &AppHandle<R>,
+    window_label: Option<String>,
+) -> Result<ScriptOperationResult, String> {
+    let resolved = resolve_window_with_context(app, window_label)?;
+
+    clear_scripts_from_window(&resolved.window)?;
+
+    Ok(ScriptOperationResult {
+        window_context: resolved.context,
+    })
+}
+
+/// Injects all registered scripts into the webview.
+/// Called when a page loads to re-inject persistent scripts.
+pub fn inject_all_scripts<R: Runtime>(
+    app: &AppHandle<R>,
+    window_label: Option<String>,
+) -> Result<usize, String> {
+    let registry: tauri::State<'_, SharedScriptRegistry> = app.state();
+    let scripts: Vec<ScriptEntry> = {
+        let reg = registry.lock().unwrap();
+        reg.get_all().iter().map(|e| (*e).clone()).collect()
+    };
+
+    let resolved = resolve_window_with_context(app, window_label)?;
+
+    for entry in &scripts {
+        inject_script_to_window(&resolved.window, entry)?;
+    }
+
+    Ok(scripts.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    use tokio_tungstenite::{
+        connect_async,
+        tungstenite::{client::IntoClientRequest, http::HeaderValue},
+    };
+
+    #[tokio::test]
+    async fn accepts_headerless_websocket_clients() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut websocket = accept_connection(stream).await.unwrap();
+
+            websocket.next().await.unwrap().unwrap()
+        });
+
+        let (mut client, response) = connect_async(format!("ws://{addr}")).await.unwrap();
+
+        assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
+        client
+            .send(Message::Text(
+                r#"{"command":"list_windows"}"#.to_string().into(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            server.await.unwrap(),
+            Message::Text(r#"{"command":"list_windows"}"#.to_string().into())
+        );
+    }
+
+    #[tokio::test]
+    async fn rejects_origin_before_command_dispatch() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let dispatch_called = Arc::new(AtomicBool::new(false));
+        let server_dispatch_called = Arc::clone(&dispatch_called);
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+
+            match accept_connection(stream).await {
+                Ok(mut websocket) => {
+                    if websocket.next().await.is_some() {
+                        server_dispatch_called.store(true, Ordering::SeqCst);
+                    }
+                    None
+                }
+                Err(Error::Http(response)) => Some(response.status()),
+                Err(error) => panic!("unexpected server error: {error}"),
+            }
+        });
+
+        let mut request = format!("ws://{addr}").into_client_request().unwrap();
+
+        request
+            .headers_mut()
+            .insert(ORIGIN, HeaderValue::from_static("https://attacker.example"));
+
+        match connect_async(request).await {
+            Err(Error::Http(response)) => {
+                assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            }
+            Err(error) => panic!("unexpected client error: {error}"),
+            Ok(_) => panic!("origin-bearing WebSocket connection was accepted"),
+        }
+
+        assert_eq!(server.await.unwrap(), Some(StatusCode::FORBIDDEN));
+        assert!(!dispatch_called.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn rejects_legacy_origin_header() {
+        let request = Request::builder()
+            .header(LEGACY_ORIGIN_HEADER, "https://attacker.example")
+            .body(())
+            .unwrap();
+
+        let error = validate_origin(&request, Response::new(())).unwrap_err();
+
+        assert_eq!(error.status(), StatusCode::FORBIDDEN);
+    }
+}
