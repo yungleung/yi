@@ -129,6 +129,7 @@
     await indexModule.noteIndex.ensure();
     await t.command('view:showNetworkGraph', null, 'toolbar');
     await waitFor(() => overlay()?.classList.contains('is-open'), Boolean);
+    await waitFor(() => graphModule.networkGraphOverlay.core, Boolean);
 
     check('the overlay opens', overlay()?.classList.contains('is-open'), true);
     check('eight notes and five edges are drawn', overlay()?.dataset.networkGraphStats, '8:5');
@@ -155,6 +156,11 @@
     check('the whole panel keeps workspace paths out of visible text', panel?.textContent?.includes(workspace), false);
 
     const cy = graphModule.networkGraphOverlay.core;
+    check(
+      'Cytoscape uses the canvas height after the overlay mounts',
+      { width: cy.width(), height: cy.height() },
+      { width: Math.round(canvasBox.width), height: Math.round(canvasBox.height) }
+    );
     check('temporary layout ties are absent from the rendered graph', cy.edges().length, 5);
     check('the current node carries the emphasis class', cy.getElementById(aPath).hasClass('current'), true);
     const ordinaryBackground = cy.getElementById(bPath).style('background-color');
@@ -268,6 +274,14 @@
       await t.command('view:showNetworkGraph', null, 'toolbar');
       await waitFor(() => overlay()?.dataset.networkGraphStats, (stats) => stats === '8:5');
       check('reopening during the first load still renders the graph', overlay()?.dataset.networkGraphStats, '8:5');
+      await waitFor(() => graphModule.networkGraphOverlay.core, Boolean);
+      const reopenedCore = graphModule.networkGraphOverlay.core;
+      const reopenedCanvas = overlay()?.querySelector('[data-graph-canvas]')?.getBoundingClientRect();
+      check(
+        'a cached reopen initializes Cytoscape at the mounted canvas height',
+        { width: reopenedCore.width(), height: reopenedCore.height() },
+        { width: Math.round(reopenedCanvas.width), height: Math.round(reopenedCanvas.height) }
+      );
     } finally {
       releaseFirst();
       indexModule.noteIndex.ensure = originalEnsure;

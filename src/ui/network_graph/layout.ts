@@ -39,7 +39,7 @@ export function layoutNetworkGraph(core: Core): void {
     .run();
   core.remove('edge.layout-only');
   separateLabels(core);
-  fitGraphToStage(core);
+  fitNetworkGraphToCanvas(core);
 }
 
 /**
@@ -128,14 +128,14 @@ function separateLabels(core: Core): void {
 }
 
 /**
- * Expands the settled force layout to the stage's aspect ratio before fitting it.
+ * Expands the settled force layout to the canvas's aspect ratio before fitting it.
  *
  * Cose usually produces a roughly square graph, which leaves most of a wide
  * overlay empty. Scaling only the unused axis preserves label spacing while
  * making the fit use both dimensions. A 4-node square becomes canvas-shaped:
  * `□` in a 2:1 stage stretches horizontally to fill the width.
  */
-function fitGraphToStage(core: Core): void {
+export function fitNetworkGraphToCanvas(core: Core): void {
   const usableWidth = core.width() - GRAPH_PADDING * 2;
   const usableHeight = core.height() - GRAPH_PADDING * 2;
   if (usableWidth <= 0 || usableHeight <= 0) {

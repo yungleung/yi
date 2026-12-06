@@ -32,7 +32,7 @@ import {
 } from '../../services/session';
 import { FloatingSurface } from '../floating';
 import { srgbColor } from './colors';
-import { layoutNetworkGraph } from './layout';
+import { fitNetworkGraphToCanvas, layoutNetworkGraph } from './layout';
 
 /** The theme colours the graph canvas reads. */
 interface ThemeColors {
@@ -147,6 +147,7 @@ export class NetworkGraphOverlay extends FloatingSurface {
   private readonly message: HTMLDivElement;
   private readonly info: HTMLDivElement;
   private readonly retry: HTMLButtonElement;
+  private readonly stageObserver: ResizeObserver;
   private core: Core | null = null;
   private loading = false;
   private generation = 0;
@@ -216,6 +217,15 @@ export class NetworkGraphOverlay extends FloatingSurface {
     this.panel.append(header, this.stage);
     this.element.append(this.panel);
 
+    this.stageObserver = new ResizeObserver(() => {
+      if (this.core && this.isOpen()) {
+        this.core.resize();
+        fitNetworkGraphToCanvas(this.core);
+        this.updateZoom();
+      }
+    });
+    this.stageObserver.observe(this.stage);
+
     this.element.addEventListener('mousedown', (event) => {
       if (event.target === this.element) {
         this.close();
@@ -283,6 +293,9 @@ export class NetworkGraphOverlay extends FloatingSurface {
     this.setMessage(t('graph.loading'));
     try {
       const graph = await noteIndex.ensure();
+      if (!this.core) {
+        await this.settleStage();
+      }
       if (run !== this.generation || !this.isOpen()) {
         return;
       }
@@ -295,6 +308,19 @@ export class NetworkGraphOverlay extends FloatingSurface {
       this.setMessage(t('graph.failed', { message: reason }), true);
     } finally {
       this.loading = false;
+    }
+  }
+
+  /** Waits until the newly shown flex stage has a stable non-zero height. */
+  private async settleStage(): Promise<void> {
+    let previous = '';
+    for (let frame = 0; frame < 4; frame += 1) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const size = `${this.stage.clientWidth}x${this.stage.clientHeight}`;
+      if (this.stage.clientHeight > 0 && size === previous) {
+        return;
+      }
+      previous = size;
     }
   }
 
