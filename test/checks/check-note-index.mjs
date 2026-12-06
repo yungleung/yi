@@ -101,7 +101,7 @@ const aliasGraph = buildWorkspaceGraph(
   (target) => (target === 'a' || target === 'A' ? '/n/a.md' : null)
 );
 check(
-  'different spellings of one resolved note are both outgoing, never unresolved',
+  'different spellings of one resolved note are one outgoing row, never unresolved',
   currentNoteLinks(
     aliasGraph,
     '/n/a.md',
@@ -110,11 +110,42 @@ check(
   ),
   {
     outgoing: [
-      { target: 'a', title: 'A', path: '/n/a.md' },
-      { target: 'A', title: 'A', path: '/n/a.md' }
+      { target: 'a', title: 'A', path: '/n/a.md' }
     ],
     incoming: [],
     unresolved: []
+  }
+);
+
+const repeatedGraph = buildWorkspaceGraph(
+  {
+    notes: [
+      { path: '/n/a.md', target: 'a', title: 'A', outgoing: ['b', 'b', 'missing', 'missing'] },
+      { path: '/n/b.md', target: 'b', title: 'B', outgoing: ['a', 'a'] }
+    ],
+    skipped: 0
+  },
+  null,
+  (target) =>
+    ({ a: '/n/a.md', b: '/n/b.md' })[target] ?? null
+);
+check(
+  'repeated links list each destination once in source order',
+  currentNoteLinks(
+    repeatedGraph,
+    '/n/a.md',
+    {
+      path: '/n/a.md',
+      title: 'A',
+      outgoing: ['b', 'b', 'missing', 'missing']
+    },
+    (target) =>
+      ({ a: '/n/a.md', b: '/n/b.md' })[target] ?? null
+  ),
+  {
+    outgoing: [{ target: 'b', title: 'B', path: '/n/b.md' }],
+    incoming: [{ target: 'b', title: 'B', path: '/n/b.md' }],
+    unresolved: ['missing']
   }
 );
 

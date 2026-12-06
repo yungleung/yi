@@ -83,6 +83,10 @@ export function buildWorkspaceGraph(
 
 /**
  * Splits the current note's link facts into resolved rows and unresolved targets.
+ * Each destination appears once, in the order its first spelling was written.
+ *
+ * Example: `[[A]]`, `[[A|alias]]`, `[[Missing]]`, `[[Missing]]` yields outgoing
+ * `A` once, unresolved `Missing` once, and one incoming row from each linking note.
  */
 export function currentNoteLinks(
   graph: WorkspaceGraph,
@@ -100,30 +104,40 @@ export function currentNoteLinks(
       .filter((edge) => edge.source === currentId)
       .map((edge) => [edge.target, edge])
   );
-  const outgoing = [];
-  const unresolved: string[] = [];
+  // A note is one outgoing destination even when the source names it more than
+  // once, or by more than one spelling: `[[A]] and [[A|alias]]` is one row.
+  const outgoing = new Map<string, { target: string; title: string; path: string }>();
+  const unresolved = new Set<string>();
   for (const target of current.outgoing) {
     const resolvedPath = resolve(target);
     const edge = resolvedPath === null ? undefined : currentEdges.get(resolvedPath);
     if (edge) {
       const node = byPath.get(edge.target);
       if (node) {
-        outgoing.push({ target, title: node.title, path: node.id });
+        if (!outgoing.has(node.id)) {
+          outgoing.set(node.id, { target, title: node.title, path: node.id });
+        }
         continue;
       }
     }
-    if (!unresolved.includes(target)) {
-      unresolved.push(target);
-    }
+    unresolved.add(target);
   }
 
-  const incoming = graph.edges
-    .filter((edge) => edge.target === currentId && edge.source !== currentId)
-    .map((edge) => {
-      const node = byPath.get(edge.source);
-      return { target: node?.target ?? edge.source, title: node?.title ?? edge.source, path: edge.source };
-    })
-    .sort((left, right) => left.target.localeCompare(right.target));
+  const incomingByPath = new Map<string, { target: string; title: string; path: string }>();
+  for (const edge of graph.edges) {
+    if (edge.target !== currentId || edge.source === currentId) {
+      continue;
+    }
+    const node = byPath.get(edge.source);
+    incomingByPath.set(edge.source, {
+      target: node?.target ?? edge.source,
+      title: node?.title ?? edge.source,
+      path: edge.source
+    });
+  }
+  const incoming = [...incomingByPath.values()].sort((left, right) =>
+    left.target.localeCompare(right.target)
+  );
 
-  return { outgoing, incoming, unresolved };
+  return { outgoing: [...outgoing.values()], incoming, unresolved: [...unresolved] };
 }

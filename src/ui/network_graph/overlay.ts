@@ -35,20 +35,20 @@ import { srgbColor } from './colors';
 
 /** The theme colours the graph canvas reads. */
 interface ThemeColors {
+  readonly base100: string;
   readonly base200: string;
   readonly baseContent: string;
   readonly primary: string;
-  readonly primaryContent: string;
 }
 
 function themeColors(): ThemeColors {
   const style = getComputedStyle(document.documentElement);
   const read = (name: string): string => style.getPropertyValue(name).trim();
   return {
+    base100: srgbColor(read('--color-base-100') || '#ffffff'),
     base200: srgbColor(read('--color-base-200') || '#e5e7eb'),
     baseContent: srgbColor(read('--color-base-content') || '#1f2937'),
-    primary: srgbColor(read('--color-primary') || '#4f46e5'),
-    primaryContent: srgbColor(read('--color-primary-content') || '#ffffff')
+    primary: srgbColor(read('--color-primary') || '#4f46e5')
   };
 }
 
@@ -67,8 +67,11 @@ function graphStyle(): StylesheetCSS[] {
         'text-valign': 'bottom',
         'text-halign': 'center',
         'text-margin-y': 5,
-        'text-max-width': '110px',
+        'text-max-width': '140px',
         'text-wrap': 'ellipsis',
+        'text-background-color': colors.base100,
+        'text-background-opacity': 0.9,
+        'text-background-padding': '2px',
         width: 26,
         height: 26
       }
@@ -77,8 +80,10 @@ function graphStyle(): StylesheetCSS[] {
       selector: 'node.current',
       css: {
         'background-color': colors.primary,
-        color: colors.primaryContent,
-        'border-color': colors.primaryContent,
+        // The label sits below the node, on the canvas rather than inside the
+        // primary fill. Keep it in the page's content colour so it stays legible.
+        color: colors.baseContent,
+        'border-color': colors.primary,
         'border-width': 3,
         width: 38,
         height: 38,
@@ -90,13 +95,13 @@ function graphStyle(): StylesheetCSS[] {
     {
       selector: 'edge',
       css: {
-        width: 1,
+        width: 1.25,
         'line-color': colors.baseContent,
         'target-arrow-color': colors.baseContent,
         'target-arrow-shape': 'triangle',
         'curve-style': 'bezier',
-        opacity: 0.3,
-        'arrow-scale': 0.65
+        opacity: 0.5,
+        'arrow-scale': 0.8
       }
     }
   ];
@@ -320,7 +325,21 @@ export class NetworkGraphOverlay extends FloatingSurface {
     this.core = cytoscape({
       container: this.canvas,
       elements,
-      layout: { name: 'cose', animate: false, fit: true, padding: 36 },
+      layout: {
+        name: 'cose',
+        animate: false,
+        fit: true,
+        padding: 72,
+        nodeDimensionsIncludeLabels: true,
+        randomize: true,
+        componentSpacing: 140,
+        nodeRepulsion: 40000,
+        nodeOverlap: 32,
+        idealEdgeLength: 160,
+        edgeElasticity: 200,
+        gravity: 0.25,
+        numIter: 1500
+      },
       minZoom: 0.05,
       maxZoom: 4,
       wheelSensitivity: 0.2,

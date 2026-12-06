@@ -67,8 +67,11 @@
     await files.createEntry(workspace, 'A.md', true);
     await files.createEntry(workspace, 'B.md', true);
     await files.createEntry(workspace, 'C.md', true);
-    await files.writeTextAtomically(aPath, '# Alpha\n\n[[B]] and [[Missing]]\n');
-    await files.writeTextAtomically(bPath, '# The Bee Note\n\n[[A]]\n');
+    await files.writeTextAtomically(
+      aPath,
+      '# Alpha\n\n[[B]] and [[B|Bee again]] and [[Missing]] and [[Missing]]\n'
+    );
+    await files.writeTextAtomically(bPath, '# The Bee Note\n\n[[A]] and [[A|Alpha again]]\n');
     await files.writeTextAtomically(cPath, '# Cee\n');
     previous = await t.openWorkspace(workspace);
 
@@ -115,6 +118,23 @@
     check('the incoming row shows the note linking here', resolvedRows(1), ['The Bee Note']);
     await waitFor(() => unresolvedRows(), (rows) => rows.length === 1);
     check('the unresolved row keeps the raw target', unresolvedRows(), ['Missing']);
+    const outgoingButtons = [...details()[0].querySelectorAll('button')];
+    const outgoingHeights = outgoingButtons.map((button) =>
+      Math.round(button.getBoundingClientRect().height)
+    );
+    check(
+      'resolved rows use the compact sidebar row height',
+      outgoingHeights.every((height) => height <= 24),
+      outgoingHeights
+    );
+    const resolvedRowGap = getComputedStyle(
+      details()[0].querySelector('[data-link-list]')
+    ).rowGap;
+    check(
+      'resolved rows have no extra list gap',
+      resolvedRowGap === '0px',
+      resolvedRowGap
+    );
 
     await t.click(details()[0].querySelector('button'));
     await t.sleep(200);

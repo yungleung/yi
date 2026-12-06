@@ -145,6 +145,8 @@
     check('the current node carries the emphasis class', cy.getElementById(aPath).hasClass('current'), true);
     const ordinaryBackground = cy.getElementById(bPath).style('background-color');
     const currentBackground = cy.getElementById(aPath).style('background-color');
+    const ordinaryLabel = cy.getElementById(bPath).style('color');
+    const currentLabel = cy.getElementById(aPath).style('color');
     const expectedPrimary = oklchChannels(
       getComputedStyle(document.documentElement).getPropertyValue('--color-primary')
     );
@@ -154,6 +156,24 @@
         currentBackground !== ordinaryBackground,
       true
     );
+    check(
+      'the current node keeps its below-node label in the readable content color',
+      currentLabel,
+      ordinaryLabel
+    );
+
+    const labelBoxes = cy.nodes().map((node) => node.renderedBoundingBox({ includeLabels: true }));
+    const overlappingLabels = [];
+    for (let left = 0; left < labelBoxes.length; left += 1) {
+      for (let right = left + 1; right < labelBoxes.length; right += 1) {
+        const a = labelBoxes[left];
+        const b = labelBoxes[right];
+        if (a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1) {
+          overlappingLabels.push([cy.nodes()[left].id(), cy.nodes()[right].id()]);
+        }
+      }
+    }
+    check('the layout keeps labels from overlapping', overlappingLabels, []);
 
     const initialZoom = zoom();
     overlay().querySelector('[data-graph-zoom-out]').click();
