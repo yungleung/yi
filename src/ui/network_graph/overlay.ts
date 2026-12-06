@@ -5,10 +5,10 @@
  * note is emphasized, hovering a node shows its title and link counts, and
  * clicking a node opens that note and closes the overlay.
  *
- * May import: Cytoscape, graph/note-index contracts, the note-index and session
- * services, the event bus, the catalogue, messages, and the floating-surface
- * base. Upholds: the graph reads the cached note-index graph, never a workspace
- * file, and its hover text never includes a path.
+ * May import: Cytoscape, graph/note-index contracts, the graph layout sibling,
+ * the note-index and session services, the event bus, the catalogue, messages,
+ * and the floating-surface base. Upholds: the graph reads the cached note-index
+ * graph, never a workspace file, and its hover text never includes a path.
  */
 
 import cytoscape, {
@@ -32,9 +32,7 @@ import {
 } from '../../services/session';
 import { FloatingSurface } from '../floating';
 import { srgbColor } from './colors';
-
-/** Space kept between the graph's labels and the edge of its canvas. */
-const GRAPH_PADDING = 32;
+import { layoutNetworkGraph } from './layout';
 
 /** The theme colours the graph canvas reads. */
 interface ThemeColors {
@@ -106,6 +104,14 @@ function graphStyle(): StylesheetCSS[] {
         opacity: 0.5,
         'arrow-scale': 0.8
       }
+    },
+    {
+      selector: 'edge.layout-only',
+      css: {
+        width: 0,
+        opacity: 0,
+        'target-arrow-shape': 'none'
+      }
     }
   ];
 }
@@ -131,46 +137,6 @@ function elementForEdge(edge: WorkspaceGraph['edges'][number]): ElementDefinitio
       target: edge.target
     }
   };
-}
-
-/**
- * Expands the settled force layout to the stage's aspect ratio before fitting it.
- *
- * Cose usually produces a roughly square graph, which leaves most of a wide
- * overlay empty. Scaling only the unused axis preserves label spacing while
- * making the fit use both dimensions. A 4-node square becomes canvas-shaped:
- * `□` in a 2:1 stage stretches horizontally to fill the width.
- */
-function fitGraphToStage(core: Core): void {
-  const usableWidth = core.width() - GRAPH_PADDING * 2;
-  const usableHeight = core.height() - GRAPH_PADDING * 2;
-  if (usableWidth <= 0 || usableHeight <= 0) {
-    core.fit(undefined, GRAPH_PADDING);
-    return;
-  }
-
-  const targetAspect = usableWidth / usableHeight;
-  for (let pass = 0; pass < 4; pass += 1) {
-    const box = core.elements().boundingBox({ includeLabels: true });
-    if (box.w <= 0 || box.h <= 0) {
-      break;
-    }
-    const graphAspect = box.w / box.h;
-    if (Math.abs(graphAspect - targetAspect) / targetAspect < 0.005) {
-      break;
-    }
-    const centre = { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 };
-    const xScale = graphAspect < targetAspect ? targetAspect / graphAspect : 1;
-    const yScale = graphAspect > targetAspect ? graphAspect / targetAspect : 1;
-    core.nodes().positions((node) => {
-      const position = node.position();
-      return {
-        x: centre.x + (position.x - centre.x) * xScale,
-        y: centre.y + (position.y - centre.y) * yScale
-      };
-    });
-  }
-  core.fit(undefined, GRAPH_PADDING);
 }
 
 export class NetworkGraphOverlay extends FloatingSurface {
@@ -368,27 +334,13 @@ export class NetworkGraphOverlay extends FloatingSurface {
     this.core = cytoscape({
       container: this.canvas,
       elements,
-      layout: {
-        name: 'cose',
-        animate: false,
-        fit: false,
-        padding: GRAPH_PADDING,
-        nodeDimensionsIncludeLabels: true,
-        randomize: true,
-        componentSpacing: 140,
-        nodeRepulsion: 40000,
-        nodeOverlap: 32,
-        idealEdgeLength: 160,
-        edgeElasticity: 200,
-        gravity: 0.25,
-        numIter: 1500
-      },
+      layout: { name: 'preset', fit: false },
       minZoom: 0.05,
       maxZoom: 4,
       wheelSensitivity: 0.2,
       style: graphStyle()
     });
-    fitGraphToStage(this.core);
+    layoutNetworkGraph(this.core);
     this.core.on('tap', 'node', (event: EventObject) => {
       void this.openNode(event.target.id());
     });
