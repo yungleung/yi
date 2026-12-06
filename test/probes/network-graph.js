@@ -174,6 +174,17 @@
       }
     }
     check('the layout keeps labels from overlapping', overlappingLabels, []);
+    const graphBox = cy.elements().renderedBoundingBox({ includeLabels: true });
+    const coverage = {
+      width: graphBox.w / canvasBox.width,
+      height: graphBox.h / canvasBox.height
+    };
+    checks.push({
+      name: 'the graph fills the available canvas in both directions',
+      actual: coverage,
+      expected: { width: '> 0.85', height: '> 0.85' },
+      pass: coverage.width > 0.85 && coverage.height > 0.85
+    });
 
     const initialZoom = zoom();
     overlay().querySelector('[data-graph-zoom-out]').click();

@@ -33,6 +33,9 @@ import {
 import { FloatingSurface } from '../floating';
 import { srgbColor } from './colors';
 
+/** Space kept between the graph's labels and the edge of its canvas. */
+const GRAPH_PADDING = 32;
+
 /** The theme colours the graph canvas reads. */
 interface ThemeColors {
   readonly base100: string;
@@ -128,6 +131,46 @@ function elementForEdge(edge: WorkspaceGraph['edges'][number]): ElementDefinitio
       target: edge.target
     }
   };
+}
+
+/**
+ * Expands the settled force layout to the stage's aspect ratio before fitting it.
+ *
+ * Cose usually produces a roughly square graph, which leaves most of a wide
+ * overlay empty. Scaling only the unused axis preserves label spacing while
+ * making the fit use both dimensions. A 4-node square becomes canvas-shaped:
+ * `□` in a 2:1 stage stretches horizontally to fill the width.
+ */
+function fitGraphToStage(core: Core): void {
+  const usableWidth = core.width() - GRAPH_PADDING * 2;
+  const usableHeight = core.height() - GRAPH_PADDING * 2;
+  if (usableWidth <= 0 || usableHeight <= 0) {
+    core.fit(undefined, GRAPH_PADDING);
+    return;
+  }
+
+  const targetAspect = usableWidth / usableHeight;
+  for (let pass = 0; pass < 4; pass += 1) {
+    const box = core.elements().boundingBox({ includeLabels: true });
+    if (box.w <= 0 || box.h <= 0) {
+      break;
+    }
+    const graphAspect = box.w / box.h;
+    if (Math.abs(graphAspect - targetAspect) / targetAspect < 0.005) {
+      break;
+    }
+    const centre = { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 };
+    const xScale = graphAspect < targetAspect ? targetAspect / graphAspect : 1;
+    const yScale = graphAspect > targetAspect ? graphAspect / targetAspect : 1;
+    core.nodes().positions((node) => {
+      const position = node.position();
+      return {
+        x: centre.x + (position.x - centre.x) * xScale,
+        y: centre.y + (position.y - centre.y) * yScale
+      };
+    });
+  }
+  core.fit(undefined, GRAPH_PADDING);
 }
 
 export class NetworkGraphOverlay extends FloatingSurface {
@@ -328,8 +371,8 @@ export class NetworkGraphOverlay extends FloatingSurface {
       layout: {
         name: 'cose',
         animate: false,
-        fit: true,
-        padding: 72,
+        fit: false,
+        padding: GRAPH_PADDING,
         nodeDimensionsIncludeLabels: true,
         randomize: true,
         componentSpacing: 140,
@@ -345,6 +388,7 @@ export class NetworkGraphOverlay extends FloatingSurface {
       wheelSensitivity: 0.2,
       style: graphStyle()
     });
+    fitGraphToStage(this.core);
     this.core.on('tap', 'node', (event: EventObject) => {
       void this.openNode(event.target.id());
     });
