@@ -508,7 +508,7 @@ documents (`real-doc-math`, `real-docs`).
 `listing-source-horizontal-caret` holds the source box's horizontal scroll across
 both typing and deleting at the end of a long fenced-code opening line.
 
-The note-view feature is held by five focused probes. `right-sidebar-wikilinks` builds three notes,
+The note-view feature is held by six focused probes. `right-sidebar-wikilinks` builds three notes,
 checks outgoing/incoming/unresolved rows from the live index, verifies the status control toggles the
 panel, opens a linked note, and types a new link without rescanning. `right-sidebar-citations` proves
 that a note with two cited works shows exactly those CSL-formatted entries, separately surfaces an
@@ -519,6 +519,8 @@ its seven-note workspace, asserts one remark parse, reports index time, and chec
 closing the right sidebar leaves the editor's mounted block count unchanged.
 `note-index-stale-load` gates a target-resolution call, invalidates mid-load, and switches to an
 empty workspace to prove the older load cannot resurrect its snapshot.
+`workspace-switch-note-index` keeps the Wikilinks view open while moving between two workspaces and
+proves the graph labels and link rows change with the persisted workspace.
 
 `npm run probe:all` prints every probe's name and result as it goes, which is the
 live index; the newest probes carry a header naming what they cover:

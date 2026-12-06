@@ -86,8 +86,8 @@ After the verified branch is merged into `main` and the signing secret exists:
 
 ```bash
 git push origin main
-git tag v0.1.3
-git push origin v0.1.3
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 The `release` workflow validates the tag, builds macOS Apple Silicon, macOS Intel, Linux x64 and
@@ -110,7 +110,7 @@ curl --fail --location \
   https://github.com/yungleung/yi/releases/latest/download/latest.json
 ```
 
-Check that the JSON names version `0.1.3`, includes the expected signed platform entries, and
+Check that the JSON names version `0.2.0`, includes the expected signed platform entries, and
 contains URLs for the same release. Then use **Yi → Help → Check for Updates** in an installed build.
 
 ## Then

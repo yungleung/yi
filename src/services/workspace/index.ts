@@ -35,34 +35,42 @@ export class WorkspaceManager {
       return;
     }
 
-    void eventManager.emit(WORKSPACE_CHANGED, path);
-    await this.persistWorkspace(path);
-  }
-
-  private async persistWorkspace(path: string): Promise<void> {
-    try {
-      await configManager.update({ workspace: path });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (VERSION_MISMATCH_PATTERN.test(message)) {
-        await this.retrySaveWithCurrentVersion();
-        return;
-      }
-      this.notifySaveFailure(error);
+    if (await this.persistWorkspace(path)) {
+      void eventManager.emit(WORKSPACE_CHANGED, path);
     }
   }
 
-  private async retrySaveWithCurrentVersion(): Promise<void> {
+  private async persistWorkspace(path: string): Promise<boolean> {
+    try {
+      await configManager.update({ workspace: path });
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (VERSION_MISMATCH_PATTERN.test(message)) {
+        return await this.retrySaveWithCurrentVersion(path);
+      }
+      this.notifySaveFailure(error);
+      return false;
+    }
+  }
+
+  private async retrySaveWithCurrentVersion(path: string): Promise<boolean> {
     try {
       const currentVersion = await getCurrentConfigVersion();
       const config = configManager.get();
       if (!config) {
-        return;
+        return false;
       }
-      await configManager.save({ ...config, config_version: currentVersion });
+      await configManager.save({
+        ...config,
+        workspace: path,
+        config_version: currentVersion
+      });
       console.log(`Workspace config saved with updated version: ${currentVersion}`);
+      return true;
     } catch (error) {
       this.notifySaveFailure(error);
+      return false;
     }
   }
 

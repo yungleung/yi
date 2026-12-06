@@ -176,6 +176,10 @@ Run `note-index-stale-load.js` with `--with-workspace`; it opens and restores
 the fixture config itself while proving an invalidation during a load cannot
 publish a stale graph.
 
+`workspace-switch-note-index.js` needs no fixture setup. It creates two temporary
+workspaces, keeps the Wikilinks panel open during the switch, and proves the
+graph and link rows follow the newly persisted workspace.
+
 **The fixture is a test's, never the reader's.** The app you develop against is the maintainer's
 own: its config names their workspace, their bibliography and their layout, and its session holds
 the documents they had open. So a run that points it at this folder — or at a folder a probe made —
