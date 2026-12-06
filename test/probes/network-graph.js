@@ -6,7 +6,8 @@
  * The probe builds its own workspace under the home directory and drives the
  * overlay through the same command the status-bar control names.
  *
- * @covers src/ui/network_graph/overlay.ts, src/services/note_index/graph.ts
+ * @covers src/ui/network_graph/overlay.ts, src/ui/network_graph/layout.ts,
+ *          src/services/note_index/graph.ts
  * @needs-workspace
  */
 (async () => {
@@ -26,6 +27,10 @@
   const bPath = `${workspace}/B.md`;
   const cPath = `${workspace}/C.md`;
   const dPath = `${workspace}/D.md`;
+  const ePath = `${workspace}/E.md`;
+  const fPath = `${workspace}/F.md`;
+  const gPath = `${workspace}/G.md`;
+  const hPath = `${workspace}/H.md`;
   const outsidePath = `${home}/yi-probe-network-graph-outside.md`;
 
   const overlay = () => document.querySelector('[data-network-graph]');
@@ -102,11 +107,19 @@
     await files.createEntry(workspace, 'B.md', true);
     await files.createEntry(workspace, 'C.md', true);
     await files.createEntry(workspace, 'D.md', true);
+    await files.createEntry(workspace, 'E.md', true);
+    await files.createEntry(workspace, 'F.md', true);
+    await files.createEntry(workspace, 'G.md', true);
+    await files.createEntry(workspace, 'H.md', true);
     await files.createEntry(home, 'yi-probe-network-graph-outside.md', true);
     await files.writeTextAtomically(aPath, '# Alpha\n\n[[B]] and [[C]]\n');
     await files.writeTextAtomically(bPath, '# Beta\n\n[[A]]\n');
     await files.writeTextAtomically(cPath, '# Gamma\n\n[[A]]\n');
     await files.writeTextAtomically(dPath, '# Delta\n\n[[C]]\n');
+    await files.writeTextAtomically(ePath, '# Epsilon\n');
+    await files.writeTextAtomically(fPath, '# Zeta\n');
+    await files.writeTextAtomically(gPath, '# Eta\n');
+    await files.writeTextAtomically(hPath, '# Theta\n');
     await files.writeTextAtomically(outsidePath, '# Outside\n');
     previous = await t.openWorkspace(workspace);
 
@@ -116,9 +129,10 @@
     await indexModule.noteIndex.ensure();
     await t.command('view:showNetworkGraph', null, 'toolbar');
     await waitFor(() => overlay()?.classList.contains('is-open'), Boolean);
+    await waitFor(() => graphModule.networkGraphOverlay.core, Boolean);
 
     check('the overlay opens', overlay()?.classList.contains('is-open'), true);
-    check('four notes and five edges are drawn', overlay()?.dataset.networkGraphStats, '4:5');
+    check('eight notes and five edges are drawn', overlay()?.dataset.networkGraphStats, '8:5');
     check('the current note is marked', overlay()?.dataset.graphCurrentNode, aPath);
     const panel = overlay()?.querySelector('[role="dialog"]');
     const panelBox = panel?.getBoundingClientRect();
@@ -142,9 +156,17 @@
     check('the whole panel keeps workspace paths out of visible text', panel?.textContent?.includes(workspace), false);
 
     const cy = graphModule.networkGraphOverlay.core;
+    check(
+      'Cytoscape uses the canvas height after the overlay mounts',
+      { width: cy.width(), height: cy.height() },
+      { width: Math.round(canvasBox.width), height: Math.round(canvasBox.height) }
+    );
+    check('temporary layout ties are absent from the rendered graph', cy.edges().length, 5);
     check('the current node carries the emphasis class', cy.getElementById(aPath).hasClass('current'), true);
     const ordinaryBackground = cy.getElementById(bPath).style('background-color');
     const currentBackground = cy.getElementById(aPath).style('background-color');
+    const ordinaryLabel = cy.getElementById(bPath).style('color');
+    const currentLabel = cy.getElementById(aPath).style('color');
     const expectedPrimary = oklchChannels(
       getComputedStyle(document.documentElement).getPropertyValue('--color-primary')
     );
@@ -154,6 +176,45 @@
         currentBackground !== ordinaryBackground,
       true
     );
+    check(
+      'the current node keeps its below-node label in the readable content color',
+      currentLabel,
+      ordinaryLabel
+    );
+
+    const labelBoxes = cy.nodes().map((node) => node.renderedBoundingBox({ includeLabels: true }));
+    const overlappingLabels = [];
+    for (let left = 0; left < labelBoxes.length; left += 1) {
+      for (let right = left + 1; right < labelBoxes.length; right += 1) {
+        const a = labelBoxes[left];
+        const b = labelBoxes[right];
+        if (a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1) {
+          overlappingLabels.push([cy.nodes()[left].id(), cy.nodes()[right].id()]);
+        }
+      }
+    }
+    check('the layout keeps labels from overlapping', overlappingLabels, []);
+    const occupiedVerticalBands = [false, false, false];
+    for (const node of cy.nodes()) {
+      const band = Math.max(0, Math.min(2, Math.floor((node.renderedPosition().y / cy.height()) * 3)));
+      occupiedVerticalBands[band] = true;
+    }
+    check(
+      'disconnected notes spread through the overlay height',
+      occupiedVerticalBands,
+      [true, true, true]
+    );
+    const graphBox = cy.elements().renderedBoundingBox({ includeLabels: true });
+    const coverage = {
+      width: graphBox.w / canvasBox.width,
+      height: graphBox.h / canvasBox.height
+    };
+    checks.push({
+      name: 'the graph fills the available canvas in both directions',
+      actual: coverage,
+      expected: { width: '> 0.85', height: '> 0.85' },
+      pass: coverage.width > 0.85 && coverage.height > 0.85
+    });
 
     const initialZoom = zoom();
     overlay().querySelector('[data-graph-zoom-out]').click();
@@ -211,8 +272,16 @@
       await waitFor(() => overlay()?.classList.contains('is-open'), Boolean);
       graphModule.networkGraphOverlay.close();
       await t.command('view:showNetworkGraph', null, 'toolbar');
-      await waitFor(() => overlay()?.dataset.networkGraphStats, (stats) => stats === '4:5');
-      check('reopening during the first load still renders the graph', overlay()?.dataset.networkGraphStats, '4:5');
+      await waitFor(() => overlay()?.dataset.networkGraphStats, (stats) => stats === '8:5');
+      check('reopening during the first load still renders the graph', overlay()?.dataset.networkGraphStats, '8:5');
+      await waitFor(() => graphModule.networkGraphOverlay.core, Boolean);
+      const reopenedCore = graphModule.networkGraphOverlay.core;
+      const reopenedCanvas = overlay()?.querySelector('[data-graph-canvas]')?.getBoundingClientRect();
+      check(
+        'a cached reopen initializes Cytoscape at the mounted canvas height',
+        { width: reopenedCore.width(), height: reopenedCore.height() },
+        { width: Math.round(reopenedCanvas.width), height: Math.round(reopenedCanvas.height) }
+      );
     } finally {
       releaseFirst();
       indexModule.noteIndex.ensure = originalEnsure;
@@ -222,7 +291,11 @@
     await openPath(outsidePath);
     await waitFor(() => session.documentSession.current()?.path, (path) => path === outsidePath);
     await t.command('view:showNetworkGraph', null, 'toolbar');
-    await waitFor(() => overlay()?.dataset.networkGraphStats, (stats) => stats === '4:5');
+    await waitFor(() => overlay()?.dataset.networkGraphStats, (stats) => stats === '8:5');
+    await waitFor(
+      () => overlay()?.dataset.graphCurrentNode,
+      (current) => current === undefined
+    );
     check(
       'a note outside the workspace leaves every graph node unemphasized',
       overlay()?.dataset.graphCurrentNode,

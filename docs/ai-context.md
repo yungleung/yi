@@ -992,6 +992,9 @@ the whole workspace, with the current note emphasized, zoom/fit controls, title-
 text that never exposes a path, and node navigation through the session. The Wikilinks and
 Citations views live under `ui/right_sidebar/views/`; the latter lists only works the current note
 cites, formatted in the configured CSL style, and names cited keys the bibliography does not hold.
+`ui/network_graph/layout.ts` owns graph geometry: it joins disconnected components for one force
+layout, separates labels, and fits the result to the canvas. A freshly shown dev overlay waits until
+its flex stage has a stable height, and `ResizeObserver` refits the graph when that stage changes.
 
 Right-clicking a table cell opens the table's own menu; right-clicking elsewhere in the editor
 opens a native menu for clipboard actions, formatting, insertion, lists, table creation and

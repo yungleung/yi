@@ -47,7 +47,7 @@ export class WikilinksView extends BaseComponent implements RightSidebarView {
   private loading = false;
 
   constructor() {
-    super('div', ['flex', 'flex-col', 'gap-2', 'p-2', 'min-h-0']);
+    super('div', ['flex', 'flex-col', 'gap-1', 'p-2', 'min-h-0']);
     this.element.setAttribute('data-right-sidebar-view', 'wikilinks');
 
     this.status = document.createElement('div');
@@ -138,7 +138,8 @@ export class WikilinksView extends BaseComponent implements RightSidebarView {
     for (const row of rows) {
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = 'btn btn-ghost btn-sm justify-start text-left font-normal';
+      button.className =
+        'btn btn-ghost btn-xs w-full min-w-0 justify-start truncate px-2 text-left text-xs font-normal';
       button.textContent = row.title;
       button.title = row.title;
       button.setAttribute('data-link-target', row.target);
@@ -156,8 +157,9 @@ export class WikilinksView extends BaseComponent implements RightSidebarView {
     }
     for (const target of rows) {
       const row = document.createElement('div');
-      row.className = 'px-3 py-1 text-sm opacity-80';
+      row.className = 'truncate px-2 py-0.5 text-xs leading-5 opacity-80';
       row.textContent = target;
+      row.title = target;
       row.setAttribute('data-unresolved', target);
       this.unresolved.list.append(row);
     }
@@ -166,14 +168,15 @@ export class WikilinksView extends BaseComponent implements RightSidebarView {
   private makeSection(title: string): LinkSection {
     const section = new SidebarSection(title);
     const list = document.createElement('div');
-    list.className = 'flex flex-col gap-1';
+    list.className = 'flex flex-col gap-0';
+    list.setAttribute('data-link-list', 'true');
     section.addContent(list);
     return { section, list };
   }
 
   private emptyRow(text: string): HTMLElement {
     const row = document.createElement('p');
-    row.className = 'px-1 py-1 text-xs opacity-70';
+    row.className = 'px-2 py-0.5 text-xs opacity-70';
     row.textContent = text;
     return row;
   }

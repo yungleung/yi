@@ -5,10 +5,10 @@
  * note is emphasized, hovering a node shows its title and link counts, and
  * clicking a node opens that note and closes the overlay.
  *
- * May import: Cytoscape, graph/note-index contracts, the note-index and session
- * services, the event bus, the catalogue, messages, and the floating-surface
- * base. Upholds: the graph reads the cached note-index graph, never a workspace
- * file, and its hover text never includes a path.
+ * May import: Cytoscape, graph/note-index contracts, the graph layout sibling,
+ * the note-index and session services, the event bus, the catalogue, messages,
+ * and the floating-surface base. Upholds: the graph reads the cached note-index
+ * graph, never a workspace file, and its hover text never includes a path.
  */
 
 import cytoscape, {
@@ -32,23 +32,24 @@ import {
 } from '../../services/session';
 import { FloatingSurface } from '../floating';
 import { srgbColor } from './colors';
+import { fitNetworkGraphToCanvas, layoutNetworkGraph } from './layout';
 
 /** The theme colours the graph canvas reads. */
 interface ThemeColors {
+  readonly base100: string;
   readonly base200: string;
   readonly baseContent: string;
   readonly primary: string;
-  readonly primaryContent: string;
 }
 
 function themeColors(): ThemeColors {
   const style = getComputedStyle(document.documentElement);
   const read = (name: string): string => style.getPropertyValue(name).trim();
   return {
+    base100: srgbColor(read('--color-base-100') || '#ffffff'),
     base200: srgbColor(read('--color-base-200') || '#e5e7eb'),
     baseContent: srgbColor(read('--color-base-content') || '#1f2937'),
-    primary: srgbColor(read('--color-primary') || '#4f46e5'),
-    primaryContent: srgbColor(read('--color-primary-content') || '#ffffff')
+    primary: srgbColor(read('--color-primary') || '#4f46e5')
   };
 }
 
@@ -67,8 +68,11 @@ function graphStyle(): StylesheetCSS[] {
         'text-valign': 'bottom',
         'text-halign': 'center',
         'text-margin-y': 5,
-        'text-max-width': '110px',
+        'text-max-width': '140px',
         'text-wrap': 'ellipsis',
+        'text-background-color': colors.base100,
+        'text-background-opacity': 0.9,
+        'text-background-padding': '2px',
         width: 26,
         height: 26
       }
@@ -77,8 +81,10 @@ function graphStyle(): StylesheetCSS[] {
       selector: 'node.current',
       css: {
         'background-color': colors.primary,
-        color: colors.primaryContent,
-        'border-color': colors.primaryContent,
+        // The label sits below the node, on the canvas rather than inside the
+        // primary fill. Keep it in the page's content colour so it stays legible.
+        color: colors.baseContent,
+        'border-color': colors.primary,
         'border-width': 3,
         width: 38,
         height: 38,
@@ -90,13 +96,21 @@ function graphStyle(): StylesheetCSS[] {
     {
       selector: 'edge',
       css: {
-        width: 1,
+        width: 1.25,
         'line-color': colors.baseContent,
         'target-arrow-color': colors.baseContent,
         'target-arrow-shape': 'triangle',
         'curve-style': 'bezier',
-        opacity: 0.3,
-        'arrow-scale': 0.65
+        opacity: 0.5,
+        'arrow-scale': 0.8
+      }
+    },
+    {
+      selector: 'edge.layout-only',
+      css: {
+        width: 0,
+        opacity: 0,
+        'target-arrow-shape': 'none'
       }
     }
   ];
@@ -133,6 +147,7 @@ export class NetworkGraphOverlay extends FloatingSurface {
   private readonly message: HTMLDivElement;
   private readonly info: HTMLDivElement;
   private readonly retry: HTMLButtonElement;
+  private readonly stageObserver: ResizeObserver;
   private core: Core | null = null;
   private loading = false;
   private generation = 0;
@@ -202,6 +217,15 @@ export class NetworkGraphOverlay extends FloatingSurface {
     this.panel.append(header, this.stage);
     this.element.append(this.panel);
 
+    this.stageObserver = new ResizeObserver(() => {
+      if (this.core && this.isOpen()) {
+        this.core.resize();
+        fitNetworkGraphToCanvas(this.core);
+        this.updateZoom();
+      }
+    });
+    this.stageObserver.observe(this.stage);
+
     this.element.addEventListener('mousedown', (event) => {
       if (event.target === this.element) {
         this.close();
@@ -269,6 +293,9 @@ export class NetworkGraphOverlay extends FloatingSurface {
     this.setMessage(t('graph.loading'));
     try {
       const graph = await noteIndex.ensure();
+      if (!this.core) {
+        await this.settleStage();
+      }
       if (run !== this.generation || !this.isOpen()) {
         return;
       }
@@ -281,6 +308,19 @@ export class NetworkGraphOverlay extends FloatingSurface {
       this.setMessage(t('graph.failed', { message: reason }), true);
     } finally {
       this.loading = false;
+    }
+  }
+
+  /** Waits until the newly shown flex stage has a stable non-zero height. */
+  private async settleStage(): Promise<void> {
+    let previous = '';
+    for (let frame = 0; frame < 4; frame += 1) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const size = `${this.stage.clientWidth}x${this.stage.clientHeight}`;
+      if (this.stage.clientHeight > 0 && size === previous) {
+        return;
+      }
+      previous = size;
     }
   }
 
@@ -320,12 +360,13 @@ export class NetworkGraphOverlay extends FloatingSurface {
     this.core = cytoscape({
       container: this.canvas,
       elements,
-      layout: { name: 'cose', animate: false, fit: true, padding: 36 },
+      layout: { name: 'preset', fit: false },
       minZoom: 0.05,
       maxZoom: 4,
       wheelSensitivity: 0.2,
       style: graphStyle()
     });
+    layoutNetworkGraph(this.core);
     this.core.on('tap', 'node', (event: EventObject) => {
       void this.openNode(event.target.id());
     });
